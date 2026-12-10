@@ -166,7 +166,8 @@ const snippetOf = (el: Element) => (el.textContent ?? '').replace(/\s+/g, ' ').t
 /** Element check that also works for nodes inside the preview iframe (different realm). */
 const isEl = (t: unknown): t is Element =>
   !!t && typeof t === 'object' && (t as Node).nodeType === 1
-const inRoot = (t: EventTarget | null) => isEl(t) && !!t.closest(`#${ROOT_ID}`)
+/** The tool's own UI (and the launcher) is never picked as a page element. */
+const inRoot = (t: EventTarget | null) => isEl(t) && !!t.closest(`#${ROOT_ID}, #dt-launcher`)
 
 function load(): Note[] {
   if (typeof window === 'undefined') return []
@@ -236,34 +237,32 @@ const noop = () => () => {}
 
 /* ---------- component ---------- */
 
-export default function CommentOverlay() {
+export type CommentOverlayProps = {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** unsent comments, for the launcher dot */
+  onCount?: (n: number) => void
+}
+
+export default function CommentOverlay(props: CommentOverlayProps) {
   const mounted = useSyncExternalStore(
     noop,
     () => window.self === window.top,
     () => false,
   )
   if (!mounted) return null
-  return <Comments />
+  return <Comments {...props} />
 }
 
-function Comments() {
-  const [open, setOpen] = useState(false)
-
-  // only one dev tool open at a time (Tweak / Comments)
-  useEffect(() => {
-    const onOther = (e: Event) => {
-      if ((e as CustomEvent<string>).detail !== 'comment') setOpen(false)
-    }
-    window.addEventListener('dt-devtool-open', onOther)
-    return () => window.removeEventListener('dt-devtool-open', onOther)
-  }, [])
-  const openTool = () => {
-    window.dispatchEvent(new CustomEvent('dt-devtool-open', {detail: 'comment'}))
-    setOpen(true)
-  }
+function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
+  const setOpen = onOpenChange
+  const openTool = () => onOpenChange(true)
   const [notes, setNotes] = useState<Note[]>(load)
+  useEffect(() => onCount?.(notes.length), [notes.length, onCount])
   const [hover, setHover] = useState<{el: Element; r: DOMRect} | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
+  const draftOpen = useRef(false)
+  draftOpen.current = draft != null
   const [draftRect, setDraftRect] = useState<DOMRect | null>(null)
   const [pins, setPins] = useState<{id: string; n: number; x: number; y: number; here: boolean}[]>(
     [],
@@ -367,10 +366,9 @@ function Comments() {
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      setDraft((d) => {
-        if (!d) setOpen(false)
-        return null
-      })
+      // Esc closes the box first, then the tool
+      if (draftOpen.current) setDraft(null)
+      else setOpen(false)
     }
     doc.addEventListener('mousemove', onMove, true)
     doc.addEventListener('click', onClick, true)
@@ -733,12 +731,7 @@ function Comments() {
         </div>
       )}
 
-      {!open ? (
-        <button className="gc-fab" onClick={openTool}>
-          Comment
-          {notes.length > 0 && <i className="gc-dot" />}
-        </button>
-      ) : (
+      {open && (
         <aside
           className={listMin ? 'gc-panel gc-panel--min' : 'gc-panel'}
           style={
@@ -903,17 +896,15 @@ html.gc-picking #dt-comment textarea { cursor: text !important; }
 #dt-comment .gc-label { position: absolute; left: -2px; bottom: 100%; margin-bottom: 2px; display: inline-flex; gap: 6px; padding: 1px 6px; border-radius: 4px; background: var(--dt-change); color: var(--dt-inverse-text); font-size: 11px; font-weight: 600; white-space: nowrap; }
 #dt-comment .gc-label--in { bottom: auto; top: 2px; left: 2px; }
 #dt-comment .gc-label em { font-style: normal; font-weight: 400; opacity: .7; font-size: 10px; }
-html.dt-tweak-open #dt-comment .gc-fab { display: none; }
-#dt-comment .gc-fab { position: fixed; right: 112px; bottom: 16px; z-index: 2147483001; background: var(--dt-panel); padding: 8px 14px; border-radius: 8px; font-weight: 600; box-shadow: var(--dt-shadow); }
 #dt-comment .gc-dot { position: absolute; top: 2px; right: 2px; width: 4px; height: 4px; border-radius: 50%; background: var(--dt-change); }
-#dt-comment .gc-panel { position: fixed; right: 16px; bottom: 16px; width: 320px; max-height: calc(100vh - 32px); overflow: auto; z-index: 2147483001; background: var(--dt-panel); color: var(--dt-text); border: 1px solid var(--dt-line); border-radius: 10px; box-shadow: var(--dt-shadow); }
+#dt-comment .gc-panel { position: fixed; right: 16px; bottom: 56px; width: 320px; max-height: calc(100vh - 72px); overflow: auto; z-index: 2147483001; background: var(--dt-panel); color: var(--dt-text); border: 1px solid var(--dt-line); border-radius: 10px; box-shadow: var(--dt-shadow); }
 #dt-comment .gc-panel header { display: flex; align-items: center; gap: 4px; padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--dt-hover); }
 #dt-comment .gc-panel header strong { margin-right: auto; font-weight: 600; }
 #dt-comment .gc-panel--min header { border-bottom: 0; }
 #dt-comment .gc-icon { width: 20px; height: 20px; padding: 0; display: grid; place-items: center; background: var(--dt-chip); color: var(--dt-text-3); border-radius: 5px; font-size: 13px; line-height: 1; }
 #dt-comment .gc-drag { cursor: grab; user-select: none; touch-action: none; }
 #dt-comment .gc-drag:active { cursor: grabbing; }
-#dt-comment .gc-body { padding: 12px; display: grid; gap: 12px; }
+#dt-comment .gc-body { padding: 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 #dt-comment .gc-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #dt-comment .gc-seg { display: inline-flex; gap: 2px; padding: 2px; background: var(--dt-inset); border: 1px solid var(--dt-hover); border-radius: 6px; }
 #dt-comment .gc-seg button { position: relative; background: none; color: var(--dt-text-3); padding: 2px 6px; font-size: 11px; border-radius: 4px; }
@@ -922,7 +913,7 @@ html.dt-tweak-open #dt-comment .gc-fab { display: none; }
 #dt-comment .gc-empty { margin: 0; color: var(--dt-text-4); font-size: 11px; }
 #dt-comment .gc-title { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--dt-text-4); margin-bottom: -4px; }
 #dt-comment .gc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-#dt-comment .gc-list li { display: flex; gap: 4px; align-items: center; }
+#dt-comment .gc-list li { display: flex; gap: 4px; align-items: center; min-width: 0; }
 #dt-comment .gc-item { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; text-align: left; background: var(--dt-field); padding: 9px 8px; }
 #dt-comment .gc-el { flex: none; color: var(--dt-text-4); font-size: 11px; }
 #dt-comment .gc-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

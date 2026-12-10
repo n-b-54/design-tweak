@@ -1,27 +1,63 @@
 'use client'
 
+import {useCallback, useState} from 'react'
+
 import CommentOverlay from './components/CommentOverlay'
+import Launcher, {type Tool} from './components/Launcher'
 import TweakOverlay from './components/TweakOverlay'
 import {configure, type DesignToolsConfig} from './config'
 
 export type DesignToolsProps = {
   config?: DesignToolsConfig
-  /** show the Tweak tool (with the Tokens panel). Default true. */
+  /** show the Tweak and Tokens tools. Default true. */
   tweak?: boolean
   /** show the Comment tool. Default true. */
   comments?: boolean
 }
 
+const CLOSED: Record<Tool, boolean> = {comment: false, tweak: false, tokens: false}
+
 /**
- * Tweak + Comments overlays. Render once, at the end of <body> in the root layout, and gate
- * it yourself (e.g. only in development) — this component always renders when mounted.
+ * Launcher + Comment / Tweak / Tokens overlays. Render once, at the end of <body> in the root
+ * layout, and gate it yourself (e.g. only in development): this component always renders when
+ * mounted. Tweak and Tokens can be open together (they share the top bar); Comments opens alone.
  */
 export function DesignTools({config, tweak = true, comments = true}: DesignToolsProps) {
   configure(config ?? {})
+  const [open, setOpen] = useState(CLOSED)
+  const [counts, setCounts] = useState<Record<Tool, number>>({comment: 0, tweak: 0, tokens: 0})
+
+  const toggle = (t: Tool) =>
+    setOpen((o) =>
+      t === 'comment'
+        ? {...CLOSED, comment: !o.comment}
+        : {...o, comment: false, [t]: !o[t]},
+    )
+  const onComment = useCallback((n: number) => setCounts((c) => ({...c, comment: n})), [])
+  const onTweak = useCallback(
+    (n: {tweak: number; tokens: number}) => setCounts((c) => ({...c, ...n})),
+    [],
+  )
+
+  const tools: Tool[] = [...(comments ? ['comment' as const] : []), ...(tweak ? ['tweak' as const, 'tokens' as const] : [])]
   return (
     <>
-      {tweak && <TweakOverlay />}
-      {comments && <CommentOverlay />}
+      {tweak && (
+        <TweakOverlay
+          tweaks={open.tweak}
+          tokens={open.tokens}
+          onClose={() => setOpen(CLOSED)}
+          onCounts={onTweak}
+        />
+      )}
+      {comments && (
+        <CommentOverlay
+          open={open.comment}
+          onOpenChange={(v) => setOpen({...CLOSED, comment: v})}
+          onCount={onComment}
+        />
+      )}
+      <Launcher tools={tools} open={open} counts={counts} onToggle={toggle} />
     </>
   )
 }

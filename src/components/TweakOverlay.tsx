@@ -488,18 +488,29 @@ ${notes
 const noopSubscribe = () => () => {}
 
 /** Don't render inside iframes (the Tokens panel's breakpoint preview, Sanity Presentation). */
-export default function TweakOverlayGate() {
+export type TweakOverlayProps = {
+  /** Tweaks panel open (click elements to edit them) */
+  tweaks: boolean
+  /** Tokens panel open (edit token values) */
+  tokens: boolean
+  /** close both: the top bar's × */
+  onClose: () => void
+  /** unsent counts, for the launcher dots */
+  onCounts?: (c: {tweak: number; tokens: number}) => void
+}
+
+export default function TweakOverlayGate(props: TweakOverlayProps) {
   const inFrame = useSyncExternalStore(
     noopSubscribe,
     () => window.self !== window.top,
     () => false,
   )
-  return inFrame ? null : <TweakOverlay />
+  return inFrame ? null : <TweakOverlay {...props} />
 }
 
-function TweakOverlay() {
-  // one tool: opens the bar + both panels; each panel can be minimised
-  const [open, setOpen] = useState(false)
+function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOverlayProps) {
+  // Tweak and Tokens are separate launcher toggles that share the top bar; either opens it
+  const open = tweaks || tokensOpen
 
   // lets other dev tools (Comments) hide their button while Tweak is open
   useEffect(() => {
@@ -507,22 +518,10 @@ function TweakOverlay() {
     return () => document.documentElement.classList.remove('dt-tweak-open')
   }, [open])
 
-  // only one dev tool open at a time (Tweak / Comments)
-  useEffect(() => {
-    const onOther = (e: Event) => {
-      if ((e as CustomEvent<string>).detail !== 'tweak') setOpen(false)
-    }
-    window.addEventListener('dt-devtool-open', onOther)
-    return () => window.removeEventListener('dt-devtool-open', onOther)
-  }, [])
-  const openTool = () => {
-    window.dispatchEvent(new CustomEvent('dt-devtool-open', {detail: 'tweak'}))
-    setOpen(true)
-  }
   const [elMin, setElMin] = useState(false)
   const [tokMin, setTokMin] = useState(false)
   // picking elements on the page only while the Elements panel is open
-  const active = open && !elMin
+  const active = tweaks && !elMin
   const vp = useViewportState(open)
   const [hoverRect, setHoverRect] = useState<DOMRect | null>(null)
   const [rawSelected, setSelected] = useState<HTMLElement | null>(null)
@@ -563,8 +562,12 @@ function TweakOverlay() {
   const rootRef = useRef<HTMLDivElement>(null)
   const drag = useDraggablePanel()
 
+  // the overlay's own UI and the launcher are never picked as page elements
   const insideOverlay = (t: EventTarget | null) =>
-    !!(t instanceof Node && rootRef.current?.contains(t))
+    !!(
+      t instanceof Node &&
+      (rootRef.current?.contains(t) || document.getElementById('dt-launcher')?.contains(t))
+    )
 
   // crosshair cursor over the page while tweaking
   useEffect(() => {
@@ -906,6 +909,10 @@ function TweakOverlay() {
   }
 
   const total = changes.length + (tokenDraft?.count ?? 0) + notes.length
+  const tokenCount = tokenDraft?.count ?? 0
+  useEffect(() => {
+    onCounts?.({tweak: changes.length + notes.length, tokens: tokenCount})
+  }, [changes.length, notes.length, tokenCount, onCounts])
 
   const noteTarget = selected && untaggedFor !== selected ? selected : null
   const addNote = () => {
@@ -1036,7 +1043,7 @@ function TweakOverlay() {
       </button>
       <button
         className="vp-close"
-        onClick={() => (setOpen(false), setSelected(null))}
+        onClick={() => (onClose(), setSelected(null))}
         title="Close (changes stay)"
       >
         ✕
@@ -1166,7 +1173,7 @@ function TweakOverlay() {
         )}
         <TokenPanel
           key={tokensKey}
-          show={open}
+          show={tokensOpen}
           minimized={tokMin}
           onToggleMin={() => setTokMin((m) => !m)}
           onDraft={setTokenDraft}
@@ -1213,14 +1220,8 @@ function TweakOverlay() {
             </div>
           ))}
 
-        {!open && (
-          <button className="gt-fab" onClick={openTool}>
-            Tweak
-            {total > 0 && <span className="gt-badge">{total}</span>}
-          </button>
-        )}
 
-        {open && (
+        {tweaks && (
           <aside className={elMin ? 'gt-panel gt-panel--min' : 'gt-panel'} style={drag.style}>
             <header
               className="gt-head"
@@ -1651,9 +1652,8 @@ html.dt-tweaking #dt-tweak :is(button:not(:disabled), select, summary) { cursor:
 #dt-tweak, #dt-tweak * { box-sizing: border-box; font: 12px/1.4 var(--dt-font); letter-spacing: 0; text-transform: none; }
 #dt-tweak button { cursor: pointer; border: 1px solid var(--dt-line); background: var(--dt-hover); color: var(--dt-text); border-radius: 6px; padding: 4px 8px; }
 #dt-tweak button:disabled { opacity: .4; cursor: default; }
-#dt-tweak .gt-fab { position: fixed; right: 16px; bottom: 16px; z-index: 2147483001; background: var(--dt-inset); border-color: var(--dt-change); padding: 8px 14px; border-radius: 999px; font-weight: 600; }
 #dt-tweak .gt-badge { margin-left: 6px; background: var(--dt-change); border-radius: 999px; padding: 0 6px; }
-#dt-tweak .gt-panel { position: fixed; right: 16px; bottom: 16px; width: 320px; max-height: calc(100vh - 88px); overflow: auto; z-index: 2147483001; background: var(--dt-panel); color: var(--dt-text); border: 1px solid var(--dt-line); border-radius: 10px; box-shadow: 0 12px 40px #0008; }
+#dt-tweak .gt-panel { position: fixed; right: 16px; bottom: 56px; width: 320px; max-height: calc(100vh - 128px); overflow: auto; z-index: 2147483001; background: var(--dt-panel); color: var(--dt-text); border: 1px solid var(--dt-line); border-radius: 10px; box-shadow: 0 12px 40px #0008; }
 #dt-tweak .gt-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--dt-active); }
 #dt-tweak .gt-head > strong { margin-right: auto; display: flex; align-items: center; }
 #dt-tweak .gt-panel--min { overflow: hidden; }
