@@ -14,7 +14,9 @@
 
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 
+import {Chevron} from './icons'
 import {
+  BreakpointIcons,
   MODES,
   SNAP_WIDTH,
   modeMeta,
@@ -79,7 +81,10 @@ function valueAt(s: Stops, w: number) {
 function stopsCss(name: string, s: Stops, root: number) {
   const pts = sortedStops(s)
   if (pts.length === 1)
-    return {base: `${name}: ${f4(pts[0][1] / root)}rem;`, media: [] as [number, string][]}
+    return {
+      base: `${name}: ${f4(pts[0][1] / root)}rem;`,
+      media: [] as [number, string][],
+    }
   const seg = (i: number) => fluidClamp(pts[i][1], pts[i + 1][1], pts[i][0], pts[i + 1][0], root)
   return {
     base: `${name}: ${seg(0)};`,
@@ -186,12 +191,17 @@ export type TokenDraft = {
 
 export default function TokenPanel({
   show,
+  onClose,
+  footer,
   minimized,
   onToggleMin,
   onDraft,
   focus,
 }: {
   show: boolean
+  onClose: () => void
+  /** Copy prompt · Download md · Send, shared with the Tweaks panel */
+  footer?: React.ReactNode
   minimized: boolean
   onToggleMin: () => void
   onDraft: (d: TokenDraft | null) => void
@@ -207,9 +217,15 @@ export default function TokenPanel({
 
   const [data, setData] = useState<Data | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [range, setRange] = useState<{minViewport: number; maxViewport: number} | null>(null)
+  const [range, setRange] = useState<{
+    minViewport: number
+    maxViewport: number
+  } | null>(null)
   const [fluidEdits, setFluidEdits] = useState<Record<string, Stops>>({})
-  const [fixedEdits, setFixedEdits] = useState<FixedEdits>({containers: {}, sizes: {}})
+  const [fixedEdits, setFixedEdits] = useState<FixedEdits>({
+    containers: {},
+    sizes: {},
+  })
   const [query, setQuery] = useState('')
   const [now, setNow] = useState<Record<string, number>>({})
 
@@ -219,7 +235,10 @@ export default function TokenPanel({
     const json = await res.json()
     if (!res.ok) return setError(json.error || 'Could not load tokens')
     setData(json)
-    setRange({minViewport: json.config.minViewport, maxViewport: json.config.maxViewport})
+    setRange({
+      minViewport: json.config.minViewport,
+      maxViewport: json.config.maxViewport,
+    })
     // first load: bring back unsaved edits from this browser
     if (!restoredDraft.current) {
       restoredDraft.current = true
@@ -266,12 +285,19 @@ export default function TokenPanel({
     (modeMeta(mode)?.inherits ? eff(kind, modeMeta(mode).inherits!, key) : undefined)
   /** value not set yet on a breakpoint that inherits: shown greyed, follows its parent */
   const inherits = (kind: Kind, mode: string, key: string) =>
-    !!modeMeta(mode)?.inherits && fixedEdits[kind][mode]?.[key] == null && base(kind, mode, key) == null
+    !!modeMeta(mode)?.inherits &&
+    fixedEdits[kind][mode]?.[key] == null &&
+    base(kind, mode, key) == null
 
   /* fluid tokens: saved stops, or the two-point min/max line across the fluid range */
   const savedStops = (key: string, r = range): Stops => {
     const meta = data!.fluid.tokens[key]
-    return meta.stops ?? {[r!.minViewport]: meta.minPx, [r!.maxViewport]: meta.maxPx}
+    return (
+      meta.stops ?? {
+        [r!.minViewport]: meta.minPx,
+        [r!.maxViewport]: meta.maxPx,
+      }
+    )
   }
   const stopsOf = (key: string) => fluidEdits[key] ?? savedStops(key)
   const pinnedAt = (key: string, w: number) => String(w) in stopsOf(key)
@@ -378,7 +404,11 @@ export default function TokenPanel({
   const groups = useMemo(() => {
     if (!data) return []
     const q = query.trim().toLowerCase()
-    const out: {id: string; label: string; rows: {kind: Kind; key: string; fluid: boolean}[]}[] = []
+    const out: {
+      id: string
+      label: string
+      rows: {kind: Kind; key: string; fluid: boolean}[]
+    }[] = []
     const push = (id: string, row: {kind: Kind; key: string; fluid: boolean}) => {
       if (q && !row.key.toLowerCase().includes(q) && !id.includes(q)) return
       let g = out.find((x) => x.id === id)
@@ -388,7 +418,11 @@ export default function TokenPanel({
     for (const key of Object.keys(data.containers[baseKey()] || {}))
       push('containers', {kind: 'containers', key, fluid: false})
     for (const key of Object.keys(data.sizes[baseKey()] || {}))
-      push(key.split('.')[0], {kind: 'sizes', key, fluid: key in data.fluid.tokens})
+      push(key.split('.')[0], {
+        kind: 'sizes',
+        key,
+        fluid: key in data.fluid.tokens,
+      })
     const rank = (id: string) => (id in groupLabels() ? Object.keys(groupLabels()).indexOf(id) : 99)
     return out.sort((a, b) => rank(a.id) - rank(b.id) || a.id.localeCompare(b.id))
   }, [data, query])
@@ -398,7 +432,12 @@ export default function TokenPanel({
   const goTo = (mode: string) => v.setFrameW(mode === v.screenMode ? null : SNAP_WIDTH[mode])
 
   // human-readable list of pending changes, with the breakpoint spelled out
-  const changeList: {id: string; token: string; detail: string; mode?: string}[] = []
+  const changeList: {
+    id: string
+    token: string
+    detail: string
+    mode?: string
+  }[] = []
   if (data && range) {
     if (rangeChanged)
       changeList.push({
@@ -455,9 +494,17 @@ export default function TokenPanel({
     if (!data || !focus?.els.length) return null
     const byName = new Map<string, Row>()
     for (const key of Object.keys(data.containers[baseKey()] || {}))
-      byName.set(cssNameFor('containers', key), {kind: 'containers', key, fluid: false})
+      byName.set(cssNameFor('containers', key), {
+        kind: 'containers',
+        key,
+        fluid: false,
+      })
     for (const key of Object.keys(data.sizes[baseKey()] || {}))
-      byName.set(cssNameFor('sizes', key), {kind: 'sizes', key, fluid: key in data.fluid.tokens})
+      byName.set(cssNameFor('sizes', key), {
+        kind: 'sizes',
+        key,
+        fluid: key in data.fluid.tokens,
+      })
     const names = new Set<string>()
     for (const el of focus.els) collectVarRefs(el, names)
     return Array.from(names)
@@ -482,11 +529,22 @@ export default function TokenPanel({
   )
 
   type Row = {kind: Kind; key: string; fluid: boolean}
+  const colHead = (
+    <div className="tp-colhead">
+      <span>Token</span>
+      <BreakpointIcons />
+    </div>
+  )
   const renderRow = ({kind, key, fluid}: Row) => {
     const name = cssNameFor(kind, key)
     const nowPx = now[name]
     const nowCell = (
-      <span className="tp-now">{Number.isFinite(nowPx) ? Math.round(nowPx) : ''}</span>
+      <span
+        className="tp-unit"
+        title={Number.isFinite(nowPx) ? `${Math.round(nowPx)}px on screen now` : undefined}
+      >
+        px
+      </span>
     )
 
     if (fluid) {
@@ -558,142 +616,105 @@ export default function TokenPanel({
             <button
               className="gt-min-btn"
               onClick={onToggleMin}
-              title={minimized ? 'Open panel' : 'Minimise panel'}
+              title={minimized ? 'Open panel' : 'Minimise'}
             >
-              {minimized ? '▢' : '—'}
+              {minimized ? '+' : '–'}
+            </button>
+            <button className="gt-min-btn gt-close-btn" onClick={onClose} title="Close">
+              ×
             </button>
           </header>
           {!minimized && (
-            <>
-              {error && <p className="gt-pad">{error}</p>}
-              {!data && !error && <p className="gt-pad gt-muted">Loading…</p>}
+            <div className="gt-body">
+              <div className="gt-row">
+                <div className="gt-tabs" role="tablist">
+                  {usedRows && (
+                    <button
+                      role="tab"
+                      aria-selected={!showAllTokens}
+                      className={showAllTokens ? '' : 'on'}
+                      onClick={() => setShowAllTokens(false)}
+                      title={`Tokens ${focus!.label} uses`}
+                    >
+                      Used here
+                    </button>
+                  )}
+                  <button
+                    role="tab"
+                    aria-selected={!usedRows || showAllTokens}
+                    className={!usedRows || showAllTokens ? 'on' : ''}
+                    onClick={() => setShowAllTokens(true)}
+                  >
+                    All
+                  </button>
+                </div>
+                <BreakpointIcons />
+              </div>
+
+              {error && <p className="gt-empty">{error}</p>}
+              {!data && !error && <p className="gt-empty">Loading…</p>}
 
               {data && range && (
-                <>
-                  {usedRows && (
-                    <section className="gt-pad tp-used">
-                      <strong>
+                <div className="tp-groups">
+                  {usedRows && !showAllTokens && (
+                    <div className="tp-group tp-group--open">
+                      <div className="tp-group-title">
                         Used by <span className="gt-accent">{focus!.label}</span>
-                      </strong>
+                      </div>
                       {usedRows.length ? (
                         <>
-                          <p className="gt-muted tp-note">
-                            Changing a token changes it everywhere it&apos;s used, not just here.
-                          </p>
-                          <div className="tp-row tp-colhead">
-                            <span />
-                            <span className="on">{bpMeta.label}</span>
-                            <span>now</span>
-                          </div>
+                          {colHead}
                           <div className="tp-rows">{usedRows.map(renderRow)}</div>
                         </>
                       ) : (
-                        <p className="gt-muted tp-note">
+                        <p className="gt-empty">
                           This element doesn&apos;t use any tokens directly.
                         </p>
                       )}
-                      <button
-                        className="gt-link gt-more"
-                        onClick={() => setShowAllTokens((v) => !v)}
-                      >
-                        {showAllTokens ? 'Hide other tokens' : 'Show all tokens'}
-                      </button>
-                    </section>
+                    </div>
                   )}
 
                   {(!usedRows || showAllTokens) && (
                     <>
-                      <section className="gt-pad">
-                        <p className="gt-muted tp-note">
-                          Values below are for <b>{bpMeta.label}</b> ({bpMeta.range}). Switch
-                          breakpoint in the bar at the top of the screen.
-                        </p>
-                        <input
-                          className="tp-search"
-                          placeholder="Search tokens (e.g. display, space-5, container)"
-                          value={query}
-                          onChange={(e) => setQuery(e.target.value)}
-                        />
-                        <div className="tp-legend gt-muted">
-                          ↑↓ nudge by 1, shift+↑↓ by 10. Right column = size on screen now.
-                        </div>
-                      </section>
-
-                      <div className="tp-groups">
-                        {groups.map((g) => {
-                          const hasFluid = g.rows.some((r) => r.fluid)
-                          return (
-                            <details key={g.id} open={!!query}>
-                              <summary>
-                                {g.label} <span className="gt-muted">{g.rows.length}</span>
-                                {hasFluid && <em className="tp-fluid">fluid</em>}
-                              </summary>
-
-                              {hasFluid && (
-                                <p className="gt-muted tp-note">
-                                  Fluid: each breakpoint&apos;s value is the size at its width
-                                  (Mobile 390, iPad 834, Laptop 1440, Desktop 1800, Wide 1920) and
-                                  it scales smoothly in between. Greyed = not set, follows the
-                                  scale.
-                                </p>
-                              )}
-                              <div className="tp-row tp-colhead">
-                                <span />
-                                <span className="on">{bpMeta.label}</span>
-                                <span>now</span>
-                              </div>
-
-                              <div className="tp-rows">{g.rows.map(renderRow)}</div>
-                            </details>
-                          )
-                        })}
-
-                        <details>
-                          <summary>Fluid range (untouched fluid tokens)</summary>
-                          <p className="gt-muted tp-note">
-                            Fluid tokens you haven&apos;t set per breakpoint scale between these two
-                            widths.
-                          </p>
-                          <div className="tp-range-row">
-                            <Num
-                              value={range.minViewport}
-                              changed={range.minViewport !== data.config.minViewport}
-                              onChange={(n) => setRange({...range, minViewport: n})}
-                            />
-                            <span>→</span>
-                            <Num
-                              value={range.maxViewport}
-                              changed={range.maxViewport !== data.config.maxViewport}
-                              onChange={(n) => setRange({...range, maxViewport: n})}
-                            />
-                            <span className="gt-muted">px</span>
-                          </div>
+                      {groups.map((g) => (
+                        <details key={g.id} className="tp-group">
+                          <summary>
+                            {g.label}
+                            <Chevron />
+                          </summary>
+                          {colHead}
+                          <div className="tp-rows">{g.rows.map(renderRow)}</div>
                         </details>
-                      </div>
+                      ))}
+                      <details className="tp-group">
+                        <summary
+                          title={`Fluid tokens you haven't set per breakpoint scale between these two widths`}
+                        >
+                          Fluid range
+                          <Chevron />
+                        </summary>
+                        <div className="tp-range-row">
+                          <Num
+                            value={range.minViewport}
+                            changed={range.minViewport !== data.config.minViewport}
+                            onChange={(n) => setRange({...range, minViewport: n})}
+                          />
+                          <span>→</span>
+                          <Num
+                            value={range.maxViewport}
+                            changed={range.maxViewport !== data.config.maxViewport}
+                            onChange={(n) => setRange({...range, maxViewport: n})}
+                          />
+                          <span className="tp-unit">px</span>
+                        </div>
+                      </details>
                     </>
                   )}
-
-                  <section className="gt-pad gt-changes">
-                    <strong>Token changes ({changeList.length})</strong>
-                    {changeList.length === 0 && <p className="gt-muted">Nothing yet.</p>}
-                    <ul className="tp-changes">
-                      {changeList.map((c) => (
-                        <li key={c.id}>
-                          <b>{c.token}</b>
-                          {c.mode ? (
-                            <button className="gt-link" onClick={() => goTo(c.mode!)}>
-                              {c.detail}
-                            </button>
-                          ) : (
-                            <span>{c.detail}</span>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                </>
+                </div>
               )}
-            </>
+
+              {footer}
+            </div>
           )}
         </aside>
       )}
@@ -702,36 +723,28 @@ export default function TokenPanel({
 }
 
 export const TOKEN_PANEL_CSS = `
-#dt-tweak .tp-fab { right: 108px; border-color: #ffffff40; }
-#dt-tweak .tp-panel { right: auto; left: 16px; width: 400px; }
-#dt-tweak .tp-editing b { color: var(--dt-change); }
-#dt-tweak .tp-range-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
-#dt-tweak .tp-search { width: 100%; margin-top: 6px; background: var(--dt-inset); color: var(--dt-text); border: 1px solid var(--dt-line); border-radius: 6px; padding: 6px 8px; }
-#dt-tweak .tp-legend { margin-top: 6px; font-size: 11px; }
-#dt-tweak .tp-groups { padding: 0 12px; }
-#dt-tweak .tp-groups details { border-top: 1px solid var(--dt-active); padding: 6px 0; }
-#dt-tweak .tp-groups summary { cursor: pointer; font-weight: 600; }
-#dt-tweak .tp-rows { display: grid; gap: 3px; margin-top: 4px; }
-#dt-tweak .tp-row { display: grid; grid-template-columns: 1fr 56px 32px; gap: 6px; align-items: center; }
-#dt-tweak .tp-note { margin: 4px 0; font-size: 11px; }
-#dt-tweak .tp-colhead { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--dt-text-4); margin-top: 6px; }
-#dt-tweak .tp-colhead .on { color: var(--dt-change); text-align: right; }
-#dt-tweak .tp-colhead > span:last-child { text-align: right; }
-#dt-tweak .tp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: grid; }
-#dt-tweak .tp-name--changed { color: var(--dt-change); font-weight: 600; }
-#dt-tweak .tp-sub { display: flex; gap: 2px; margin-top: 1px; }
-#dt-tweak .tp-sub button { background: none; border: 0; padding: 0 3px; font-size: 10px; font-weight: 400; color: var(--dt-text-4); border-radius: 3px; font-variant-numeric: tabular-nums; }
-#dt-tweak .tp-sub button.on { color: var(--dt-text); background: var(--dt-active); }
-#dt-tweak .tp-sub button.changed { color: var(--dt-change); }
-#dt-tweak .tp-fluid { font-style: normal; font-size: 10px; color: var(--dt-change); margin-left: 4px; }
-#dt-tweak .tp-num { width: 56px; background: var(--dt-inset); color: var(--dt-text); border: 1px solid var(--dt-change); border-radius: 4px; padding: 3px 4px; text-align: right; font-variant-numeric: tabular-nums; }
-#dt-tweak .tp-range-row .tp-num { border-color: var(--dt-line); }
-#dt-tweak .tp-num--inherit { color: var(--dt-text-4); font-style: italic; border-color: var(--dt-line); }
-#dt-tweak .tp-num--changed { border-color: var(--dt-change); color: var(--dt-change); font-style: normal; }
-#dt-tweak .tp-now { text-align: right; color: var(--dt-text-3); font-variant-numeric: tabular-nums; }
-#dt-tweak .tp-used { border-bottom: 1px solid var(--dt-active); }
-#dt-tweak .tp-used .gt-accent { color: var(--dt-change); }
-#dt-tweak .tp-changes { display: grid; gap: 3px; margin: 6px 0; max-height: 140px; overflow: auto; }
-#dt-tweak .tp-changes li { display: grid; grid-template-columns: auto 1fr; gap: 6px; }
-#dt-tweak .tp-changes .gt-link { text-align: left; }
+#dt-tweak .tp-panel { right: auto; left: 16px; }
+#dt-tweak .tp-groups { display: grid; gap: 4px; }
+#dt-tweak .tp-group { background: var(--dt-field); border-radius: 6px; padding: 6px 4px 6px 8px; }
+#dt-tweak .tp-group summary { list-style: none; display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--dt-text-2); }
+#dt-tweak .tp-group summary::-webkit-details-marker { display: none; }
+#dt-tweak .tp-group summary svg { color: var(--dt-text-3); transition: transform .15s; }
+#dt-tweak .tp-group[open] summary { margin-bottom: 8px; }
+#dt-tweak .tp-group[open] summary svg { transform: rotate(180deg); }
+#dt-tweak .tp-group-title, #dt-tweak .tp-group-title * { font-size: 11px; color: var(--dt-text-2); }
+#dt-tweak .tp-group-title { margin-bottom: 8px; }
+#dt-tweak .tp-group-title .gt-accent { color: var(--dt-change); }
+#dt-tweak .tp-colhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 8px; margin-right: 12px; }
+#dt-tweak .tp-colhead > span { font-size: 10px; color: var(--dt-text-4); }
+#dt-tweak .tp-rows { display: grid; gap: 4px; }
+#dt-tweak .tp-row { display: flex; align-items: center; gap: 8px; min-height: 33px; padding: 4px 8px; margin-right: 12px; border-radius: 6px; background: var(--dt-row); }
+#dt-tweak .tp-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--dt-mono); font-size: 11px; color: var(--dt-inverse); }
+#dt-tweak .tp-name--changed { color: var(--dt-change); }
+#dt-tweak .tp-sub { display: none; }
+#dt-tweak .tp-unit { font-size: 11px; color: var(--dt-text-x); }
+#dt-tweak .tp-num { width: 36px; height: 23px; background: var(--dt-field); color: var(--dt-text-dim); border: 0; border-radius: 6px; padding: 4px; text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; outline: 0; }
+#dt-tweak .tp-num:focus { box-shadow: inset 0 0 0 1px var(--dt-line); color: var(--dt-text); }
+#dt-tweak .tp-num--inherit { color: var(--dt-text-4); font-style: italic; }
+#dt-tweak .tp-num--changed { color: var(--dt-text); background: var(--dt-panel); box-shadow: inset 0 0 0 1px var(--dt-border); }
+#dt-tweak .tp-range-row { display: flex; align-items: center; gap: 6px; }
 `

@@ -42,39 +42,45 @@ export default function Launcher({
   return (
     <div id="dt-launcher" role="toolbar" aria-label="Design tools">
       <style>{THEME_CSS + CSS_TEXT}</style>
-      {tools.map((t) => (
-        <button
-          key={t}
-          className={open[t] ? 'on' : ''}
-          onClick={() => onToggle(t)}
-          title={`${LABEL[t]}${counts[t] ? ` · ${counts[t]} unsent` : ''}`}
-          aria-label={LABEL[t]}
-          aria-pressed={open[t]}
-        >
-          <svg
-            width="12"
-            height="12"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
+      <div className="dl-seg">
+        {tools.map((t) => (
+          <button
+            key={t}
+            className={open[t] ? 'on' : ''}
+            onClick={() => onToggle(t)}
+            title={`${LABEL[t]}${counts[t] ? ` · ${counts[t]} unsent` : ''}`}
+            aria-label={LABEL[t]}
+            aria-pressed={open[t]}
           >
-            {ICONS[t]}
-          </svg>
-          {counts[t] > 0 && <i />}
-        </button>
-      ))}
+            <svg
+              width="10"
+              height="10"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              {ICONS[t]}
+            </svg>
+            {counts[t] > 0 && <i />}
+          </button>
+        ))}
+      </div>
     </div>
   )
 }
 
 const CSS_TEXT = `
-#dt-launcher { position: fixed; right: 16px; bottom: 16px; z-index: 2147483003; display: flex; gap: 2px; padding: 5px; background: var(--dt-panel); border: 1px solid var(--dt-line); border-radius: 8px; box-shadow: var(--dt-shadow); }
-#dt-launcher button { position: relative; width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 5px; background: none; color: var(--dt-text-3); cursor: pointer; }
+#dt-launcher { position: fixed; right: 16px; bottom: 16px; z-index: 2147483003; box-sizing: border-box; display: flex; align-items: center; height: 32px; padding: 4px 8px; background: var(--dt-panel); border: 1px solid var(--dt-border); border-radius: 8px; box-shadow: var(--dt-shadow); }
+#dt-launcher .dl-seg { display: flex; background: var(--dt-inset); border-radius: 6px; }
+#dt-launcher button { position: relative; width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 6px; background: none; color: var(--dt-text-3); cursor: pointer !important; }
 #dt-launcher button:hover { color: var(--dt-text); }
-#dt-launcher button.on { background: var(--dt-chip-on); color: var(--dt-text); }
-#dt-launcher button i { position: absolute; top: -3px; right: -3px; width: 5px; height: 5px; border-radius: 50%; background: var(--dt-change); }
+/* beats the tools' page crosshair */
+#dt-launcher#dt-launcher, #dt-launcher#dt-launcher .dl-seg { cursor: default !important; }
+#dt-launcher#dt-launcher button, #dt-launcher#dt-launcher button * { cursor: pointer !important; }
+#dt-launcher button.on { background: var(--dt-chip); color: var(--dt-inverse); }
+#dt-launcher button i { position: absolute; top: -6px; right: 3px; width: 4px; height: 4px; border-radius: 50%; background: var(--dt-change); }
 `

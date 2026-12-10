@@ -47,6 +47,8 @@ export function DesignTools({config, tweak = true, comments = true}: DesignTools
           tweaks={open.tweak}
           tokens={open.tokens}
           onClose={() => setOpen(CLOSED)}
+          onCloseTweaks={() => setOpen((o) => ({...o, tweak: false}))}
+          onCloseTokens={() => setOpen((o) => ({...o, tokens: false}))}
           onCounts={onTweak}
         />
       )}

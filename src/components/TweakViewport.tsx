@@ -104,6 +104,31 @@ export function useViewportState(enabled: boolean): Viewport {
 
 /* ---------- top bar ---------- */
 
+/** Breakpoint icons (Desktop · Laptop · Tablet · Mobile): pick one to preview the page at it. */
+export function BreakpointIcons({marked = []}: {marked?: string[]}) {
+  const v = useViewport()
+  const pick = (key: string) => v.setFrameW(key === v.screenMode ? null : SNAP_WIDTH[key])
+  return (
+    <div className="vp-seg" role="tablist" aria-label="Breakpoint">
+      {[...MODES].reverse().map((m) => (
+        <button
+          key={m.key}
+          role="tab"
+          aria-selected={m.key === v.bp}
+          className={m.key === v.bp ? 'on' : ''}
+          onClick={() => pick(m.key)}
+          title={`${m.label} ${m.range}${m.key === v.screenMode ? ' · your window' : ''}`}
+          aria-label={m.label}
+        >
+          <DeviceIcon w={m.snap} />
+          {marked.includes(m.key) && <i className="vp-dot" />}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** Shared top bar: breakpoints, size, then the outbox. Drag it by any empty part. */
 export function BreakpointBar({
   children,
   marked = [],
@@ -113,25 +138,35 @@ export function BreakpointBar({
   marked?: string[]
 }) {
   const v = useViewport()
-  const pick = (key: string) => v.setFrameW(key === v.screenMode ? null : SNAP_WIDTH[key])
+  const [off, setOff] = useState({x: 0, y: 0})
+  const onPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if ((e.target as HTMLElement).closest('button, input, select, a')) return
+    const sx = e.clientX - off.x
+    const sy = e.clientY - off.y
+    const move = (ev: PointerEvent) => setOff({x: ev.clientX - sx, y: Math.max(-4, ev.clientY - sy)})
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      document.documentElement.classList.remove('dt-tweak-dragging')
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    document.documentElement.classList.add('dt-tweak-dragging')
+    e.preventDefault()
+  }
   return (
-    <div className="vp-bar">
-      <div className="vp-seg">
-        {MODES.map((m) => (
-          <button
-            key={m.key}
-            className={m.key === v.bp ? 'on' : ''}
-            onClick={() => pick(m.key)}
-            title={`${m.label} ${m.range}${m.key === v.screenMode ? ' · your window' : ''}`}
-            aria-label={m.label}
-          >
-            <DeviceIcon w={m.snap} />
-            {marked.includes(m.key) && <i className="vp-dot" />}
-          </button>
-        ))}
-      </div>
-      <div className="vp-readout" title={v.frameW != null ? 'Preview' : 'Your window'}>
-        {v.viewW} × {v.winH}
+    <div
+      className="vp-bar"
+      style={{translate: `${off.x}px ${off.y}px`}}
+      onPointerDown={onPointerDown}
+      onDoubleClick={(e) => {
+        if (!(e.target as HTMLElement).closest('button')) setOff({x: 0, y: 0})
+      }}
+      title="Drag to move · double-click to reset"
+    >
+      <BreakpointIcons marked={marked} />
+      <div className="vp-readout">
+        {v.viewW} px - {v.winH} px
         {v.frameW != null && (
           <button
             className="gt-link"
@@ -240,13 +275,13 @@ export function useDraggablePanel() {
 }
 
 export const VIEWPORT_CSS = `
-#dt-tweak .vp-bar { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 2147483002; display: flex; gap: 12px; align-items: center; padding: 8px; background: var(--dt-panel); border: 1px solid var(--dt-line); border-radius: 10px; box-shadow: var(--dt-shadow); color: var(--dt-text); }
-#dt-tweak .vp-seg { display: flex; gap: 2px; padding: 2px; background: var(--dt-inset); border: 1px solid var(--dt-hover); border-radius: 6px; }
-#dt-tweak .vp-seg button { position: relative; width: 22px; height: 20px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 4px; background: none; color: var(--dt-text-3); }
+#dt-tweak .vp-bar { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 2147483002; display: flex; gap: 12px; align-items: center; padding: 8px 12px; background: var(--dt-panel); border: 1px solid var(--dt-border); border-radius: 10px; box-shadow: var(--dt-shadow); color: var(--dt-text); cursor: grab; user-select: none; touch-action: none; }
+#dt-tweak .vp-seg { display: flex; }
+#dt-tweak .vp-seg button { position: relative; width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 6px; background: none; color: var(--dt-text-3); }
 #dt-tweak .vp-seg button:hover { color: var(--dt-text); }
-#dt-tweak .vp-seg button.on { background: var(--dt-chip-on); color: var(--dt-text); }
-#dt-tweak .vp-dot { position: absolute; top: 1px; right: 1px; width: 4px; height: 4px; border-radius: 50%; background: var(--dt-change); }
-#dt-tweak .vp-readout { display: flex; gap: 8px; align-items: center; padding: 0 4px; font-size: 11px; color: var(--dt-text-3); font-variant-numeric: tabular-nums; white-space: nowrap; margin-right: 24px; }
+#dt-tweak .vp-seg button.on { background: var(--dt-hover); color: var(--dt-text); }
+#dt-tweak .vp-dot { position: absolute; top: 0; right: 0; width: 4px; height: 4px; border-radius: 50%; background: var(--dt-change); }
+#dt-tweak .vp-readout { display: flex; gap: 8px; align-items: center; font-size: 11px; color: var(--dt-text-3); font-variant-numeric: tabular-nums; white-space: nowrap; margin-right: 50px; }
 #dt-tweak .vp-readout .gt-link { font-size: 10px; }
 #dt-tweak .vp-stage { position: fixed; inset: 0; z-index: 2147482990; background: #0d0d0df2; }
 #dt-tweak .vp-frame { position: absolute; box-shadow: 0 0 0 1px var(--dt-line), 0 20px 60px #000a; background: #fff; }
@@ -256,5 +291,5 @@ html #dt-tweak .vp-handle span { writing-mode: vertical-rl; font-size: 9px; colo
 #dt-tweak .vp-handle:hover { background: var(--dt-change); }
 html #dt-tweak .vp-shield { position: absolute; inset: 0; cursor: ew-resize !important; }
 html.dt-tweak-dragging, html.dt-tweak-dragging * { user-select: none !important; }
-html #dt-tweak .gt-head { cursor: grab !important; user-select: none; }
+html #dt-tweak :is(.gt-head, .vp-bar) { cursor: grab !important; user-select: none; touch-action: none; }
 `

@@ -38,10 +38,6 @@ type Draft = {
   noteId: string | null
   text: string
   scope: 'bp' | 'all'
-  /** auto tags the user switched off */
-  off: string[]
-  /** tags the user switched on by hand (the wording did not match) */
-  on: string[]
 }
 
 /* ---------- auto tags from the wording ---------- */
@@ -99,17 +95,8 @@ const SHOWN: {tag: string; label: string}[] = [
 ]
 
 const autoTags = (text: string) => TAGS.filter((t) => t.words.test(text)).map((t) => t.tag)
-const tagsFor = (d: Draft) => [
-  ...autoTags(d.text).filter((t) => !d.off.includes(t)),
-  ...d.on.filter((t) => !autoTags(d.text).includes(t)),
-]
-/** Clicking a shown tag flips it: off if it is on (detected or added), on if it is off. */
-function toggleTag(d: Draft, t: string): Draft {
-  const auto = autoTags(d.text).includes(t)
-  if (tagsFor(d).includes(t))
-    return auto ? {...d, off: [...d.off, t]} : {...d, on: d.on.filter((x) => x !== t)}
-  return auto ? {...d, off: d.off.filter((x) => x !== t)} : {...d, on: [...d.on, t]}
-}
+/** Tags come only from the wording: the box shows them, nothing to switch on or off. */
+const tagsFor = (d: Draft) => autoTags(d.text)
 
 const STORE = 'dt-comment:notes'
 /** the last batch sent, kept for Undo */
@@ -359,8 +346,6 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
         noteId: null,
         text: d && !d.noteId ? d.text : '',
         scope: d && !d.noteId ? d.scope : 'bp',
-        off: d && !d.noteId ? d.off : [],
-        on: d && !d.noteId ? d.on : [],
       }))
       setTimeout(() => textRef.current?.focus(), 0)
     }
@@ -469,8 +454,6 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
       noteId: n.id,
       text: n.text,
       scope: n.scope ?? 'bp',
-      off: autoTags(n.text).filter((t) => n.tags && !n.tags.includes(t)),
-      on: (n.tags ?? []).filter((t) => !autoTags(n.text).includes(t)),
     })
     if (n.scope !== 'all' && n.breakpoint !== bp)
       flash(
@@ -589,7 +572,8 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
     outline: `2px ${dashed ? 'dashed' : 'solid'} ${color}`,
   })
 
-  const shownTags = (n: Note) => SHOWN.filter((s) => n.tags?.includes(s.tag))
+  // tags the comment text matches: the element chip and dot take the first one's colour
+  const detected = draft ? SHOWN.filter((s) => tagsFor(draft).includes(s.tag)) : []
   const listed = notes.filter((n) => !filter.length || n.tags?.some((t) => filter.includes(t)))
   const notesAt = (label: string) => notes.some((n) => n.scope !== 'all' && n.breakpoint === label)
 
@@ -666,25 +650,17 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
           </button>
           <div className="gc-input" onClick={() => textRef.current?.focus()}>
             <div className="gc-chips">
-              <span className="gc-chip" title={Array.from(draft.el.classList).join(' ')}>
+              <span
+                className={detected[0] ? `gc-chip gc-tag--${detected[0].tag}` : 'gc-chip'}
+                title={Array.from(draft.el.classList).join(' ')}
+              >
                 {labelFor(draft.el)}
               </span>
-              {SHOWN.map(({tag, label}) => {
-                const on = tagsFor(draft).includes(tag)
-                return (
-                  <button
-                    key={tag}
-                    className={on ? `gc-tag-btn is-on gc-tag--${tag}` : 'gc-tag-btn'}
-                    title={on ? 'Click to remove this tag' : 'Click to add this tag'}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setDraft(toggleTag(draft, tag))
-                    }}
-                  >
-                    {label}
-                  </button>
-                )
-              })}
+              {(detected.length ? detected : SHOWN).map(({tag, label}) => (
+                <span key={tag} className="gc-tag">
+                  {label}
+                </span>
+              ))}
             </div>
             <textarea
               ref={textRef}
@@ -707,8 +683,8 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
           </div>
           <div className="gc-foot">
             <span className="gc-where" title={rangeOf(bp)}>
-              <i />
-              {draft.scope === 'all' ? 'All breakpoints' : `${bp} · ${viewW}px`}
+              <i className={detected[0] ? `gc-tag--${detected[0].tag}` : undefined} />
+              {draft.scope === 'all' ? 'All breakpoints' : `${bp} ${viewW}px`}
             </span>
             {draft.noteId && (
               <button className="gc-link" onClick={() => remove(draft.noteId!)}>
@@ -785,14 +761,15 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
           {!listMin && (
             <div className="gc-body">
               <div className="gc-row">
-                <div className="gc-seg" role="group" aria-label="Filter by tag">
+                <div className="gc-seg" role="tablist" aria-label="Show comments about">
                   {SHOWN.map(({tag, label}) => (
                     <button
                       key={tag}
-                      className={filter.includes(tag) ? 'on' : ''}
-                      onClick={() =>
-                        setFilter((f) => (f.includes(tag) ? f.filter((x) => x !== tag) : [...f, tag]))
-                      }
+                      role="tab"
+                      aria-selected={filter[0] === tag}
+                      className={filter[0] === tag ? 'on' : ''}
+                      title={filter[0] === tag ? 'Click again to show all' : `Only ${label.toLowerCase()} comments`}
+                      onClick={() => setFilter((f) => (f[0] === tag ? [] : [tag]))}
                     >
                       {label}
                     </button>
@@ -806,7 +783,7 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
                   >
                     <DeviceIcon w={0} />
                   </button>
-                  {devices().map((d) => (
+                  {[...devices()].reverse().map((d) => (
                     <button
                       key={d.label}
                       className={frameW === d.w ? 'on' : ''}
@@ -832,13 +809,9 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
                           className="gc-item"
                           onClick={() => editNote(n)}
                           disabled={n.page !== page}
-                          title={`${n.breakpoint}${n.page !== page ? ` · ${n.page}` : ''}`}
+                          title={`${n.element} · ${n.breakpoint}${n.page !== page ? ` · ${n.page}` : ''}`}
                         >
-                          <span className="gc-el">{n.element}</span>
                           <span className="gc-text">{n.text}</span>
-                          {shownTags(n).map((s) => (
-                            <i key={s.tag} className={`gc-tag-dot gc-tag--${s.tag}`} title={s.label} />
-                          ))}
                         </button>
                         <button className="gc-x" onClick={() => remove(n.id)} title="Delete">
                           ×
@@ -885,68 +858,84 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
 }
 
 const CSS_TEXT = `
+/* crosshair over the page only: never over the tool's own UI or the launcher */
 html.gc-picking, html.gc-picking * { cursor: crosshair !important; }
-html.gc-picking #dt-comment button, html.gc-picking #dt-comment button * { cursor: pointer !important; }
-html.gc-picking #dt-comment textarea { cursor: text !important; }
-#dt-comment, #dt-comment * { box-sizing: border-box; font: 12px/1.4 var(--dt-font); letter-spacing: 0; text-transform: none; }
-#dt-comment button { cursor: pointer; border: 0; background: var(--dt-chip); color: var(--dt-text); border-radius: 6px; padding: 4px 8px; }
+html.gc-picking :is(#dt-comment :is(.gc-panel, .gc-box), #dt-launcher, #dt-tweak .vp-bar),
+html.gc-picking :is(#dt-comment :is(.gc-panel, .gc-box), #dt-launcher, #dt-tweak .vp-bar) * { cursor: default !important; }
+html.gc-picking #dt-comment#dt-comment :is(button, button *) { cursor: pointer !important; }
+html.gc-picking #dt-comment#dt-comment textarea { cursor: text !important; }
+html.gc-picking #dt-comment#dt-comment .gc-drag { cursor: grab !important; }
+#dt-comment, #dt-comment * { box-sizing: border-box; font: 400 12px/1.4 var(--dt-font); letter-spacing: 0; text-transform: none; -webkit-font-smoothing: antialiased; }
+#dt-comment button { cursor: pointer; border: 0; background: var(--dt-active); color: var(--dt-text); border-radius: 6px; padding: 4px 8px; }
 #dt-comment button:disabled { opacity: .4; cursor: default; }
+
+/* page outlines + pins */
 #dt-comment .gc-outline { position: fixed; pointer-events: none; z-index: 2147483000; outline-offset: -1px; }
 #dt-comment .gc-outline--hover { background: var(--dt-change-soft); }
-#dt-comment .gc-label { position: absolute; left: -2px; bottom: 100%; margin-bottom: 2px; display: inline-flex; gap: 6px; padding: 1px 6px; border-radius: 4px; background: var(--dt-change); color: var(--dt-inverse-text); font-size: 11px; font-weight: 600; white-space: nowrap; }
+#dt-comment .gc-label { position: absolute; left: -2px; bottom: 100%; margin-bottom: 2px; display: inline-flex; gap: 6px; padding: 1px 6px; border-radius: 4px; background: var(--dt-change); color: var(--dt-inverse-text); font-size: 11px; font-weight: 500; white-space: nowrap; }
 #dt-comment .gc-label--in { bottom: auto; top: 2px; left: 2px; }
-#dt-comment .gc-label em { font-style: normal; font-weight: 400; opacity: .7; font-size: 10px; }
-#dt-comment .gc-dot { position: absolute; top: 2px; right: 2px; width: 4px; height: 4px; border-radius: 50%; background: var(--dt-change); }
-#dt-comment .gc-panel { position: fixed; right: 16px; bottom: 56px; width: 320px; max-height: calc(100vh - 72px); overflow: auto; z-index: 2147483001; background: var(--dt-panel); color: var(--dt-text); border: 1px solid var(--dt-line); border-radius: 10px; box-shadow: var(--dt-shadow); }
-#dt-comment .gc-panel header { display: flex; align-items: center; gap: 4px; padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--dt-hover); }
-#dt-comment .gc-panel header strong { margin-right: auto; font-weight: 600; }
-#dt-comment .gc-panel--min header { border-bottom: 0; }
-#dt-comment .gc-icon { width: 20px; height: 20px; padding: 0; display: grid; place-items: center; background: var(--dt-chip); color: var(--dt-text-3); border-radius: 5px; font-size: 13px; line-height: 1; }
-#dt-comment .gc-drag { cursor: grab; user-select: none; touch-action: none; }
-#dt-comment .gc-drag:active { cursor: grabbing; }
-#dt-comment .gc-body { padding: 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-#dt-comment .gc-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-#dt-comment .gc-seg { display: inline-flex; gap: 2px; padding: 2px; background: var(--dt-inset); border: 1px solid var(--dt-hover); border-radius: 6px; }
-#dt-comment .gc-seg button { position: relative; background: none; color: var(--dt-text-3); padding: 2px 6px; font-size: 11px; border-radius: 4px; }
-#dt-comment .gc-seg button.on { background: var(--dt-chip-on); color: var(--dt-text); }
-#dt-comment .gc-seg--icons button { width: 22px; height: 20px; padding: 0; display: grid; place-items: center; }
-#dt-comment .gc-empty { margin: 0; color: var(--dt-text-4); font-size: 11px; }
-#dt-comment .gc-title { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--dt-text-4); margin-bottom: -4px; }
-#dt-comment .gc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-#dt-comment .gc-list li { display: flex; gap: 4px; align-items: center; min-width: 0; }
-#dt-comment .gc-item { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; text-align: left; background: var(--dt-field); padding: 9px 8px; }
-#dt-comment .gc-el { flex: none; color: var(--dt-text-4); font-size: 11px; }
-#dt-comment .gc-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#dt-comment .gc-tag-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
-#dt-comment .gc-x { background: none; color: var(--dt-text-3); padding: 4px 6px; }
-#dt-comment .gc-clear { justify-self: start; background: none; padding: 0; color: var(--dt-danger); font-size: 11px; }
-#dt-comment .gc-actions { display: flex; gap: 6px; }
-#dt-comment .gc-primary { margin-left: auto; background: var(--dt-inverse); color: var(--dt-inverse-text); font-weight: 600; }
-#dt-comment .gc-status { margin: 0; padding: 0 12px 12px; color: var(--dt-success); font-size: 11px; }
-#dt-comment .gc-status--error { color: var(--dt-danger); }
-#dt-comment .gc-undo { margin-left: 8px; padding: 0; background: none; color: var(--dt-text); text-decoration: underline; font-size: 11px; }
+#dt-comment .gc-label em { font-style: normal; font-size: 10px; opacity: .7; }
+#dt-comment .gc-pin { position: fixed; z-index: 2147483000; width: 22px; height: 22px; padding: 0; border-radius: 50%; background: var(--dt-change); border: 2px solid #fff; color: var(--dt-inverse-text); font-size: 11px; font-weight: 600; box-shadow: 0 2px 8px #0006; }
+#dt-comment .gc-pin--other { background: var(--dt-text-4); color: #fff; opacity: .7; }
 #dt-comment .gc-stage { position: fixed; inset: 0; z-index: 2147482990; background: #0d0d0df2; }
 #dt-comment .gc-frame { position: absolute; overflow: hidden; background: #fff; box-shadow: 0 0 0 1px var(--dt-line), 0 20px 60px #000a; }
 #dt-comment .gc-frame iframe { border: 0; display: block; transform-origin: 0 0; }
-#dt-comment .gc-pin { position: fixed; z-index: 2147483000; width: 22px; height: 22px; padding: 0; border-radius: 50%; background: var(--dt-change); border: 2px solid #fff; color: var(--dt-inverse-text); font-size: 11px; font-weight: 700; box-shadow: 0 2px 8px #0006; }
-#dt-comment .gc-pin--other { background: var(--dt-text-4); color: #fff; opacity: .7; }
-#dt-comment .gc-box { position: fixed; z-index: 2147483002; display: grid; gap: 8px; padding: 8px; background: var(--dt-panel); color: var(--dt-text); border: 1px solid var(--dt-line); border-radius: 10px; box-shadow: var(--dt-shadow); }
-#dt-comment .gc-close { position: absolute; top: -9px; right: -9px; width: 20px; height: 20px; padding: 0; border-radius: 50%; background: var(--dt-inverse); color: var(--dt-inverse-text); font-size: 13px; line-height: 1; display: grid; place-items: center; box-shadow: 0 2px 8px #0008; }
-#dt-comment .gc-input { display: grid; gap: 6px; padding: 8px; background: var(--dt-field); border: 1px solid var(--dt-hover); border-radius: 6px; cursor: text; }
-#dt-comment .gc-input:focus-within { border-color: var(--dt-line); }
+
+/* panel: 320 wide, header 33, body 10/12/12 with 16 between groups */
+#dt-comment .gc-panel { position: fixed; right: 16px; bottom: 56px; width: 320px; max-height: calc(100vh - 72px); overflow: auto; z-index: 2147483001; background: var(--dt-panel); color: var(--dt-text); border: 1px solid var(--dt-border); border-radius: 10px; box-shadow: var(--dt-shadow); }
+#dt-comment .gc-panel header { display: flex; align-items: center; gap: 4px; padding: 6px 12px; border-bottom: 1px solid var(--dt-border); }
+#dt-comment .gc-panel header strong { margin-right: auto; padding: 2px 8px; font-size: 11px; font-weight: 600; }
+#dt-comment .gc-panel--min header { border-bottom: 0; }
+#dt-comment .gc-icon { width: 20px; height: 20px; padding: 0; display: grid; place-items: center; background: var(--dt-close); color: #d8d8d8; border-radius: 6px; font-size: 13px; line-height: 1; }
+#dt-comment .gc-icon:first-of-type { background: var(--dt-min); color: #b4b4b4; }
+#dt-comment .gc-drag { cursor: grab; user-select: none; touch-action: none; }
+#dt-comment .gc-drag:active { cursor: grabbing; }
+#dt-comment .gc-body { padding: 10px 12px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+#dt-comment .gc-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* tab switcher + breakpoint toggles */
+#dt-comment .gc-seg { display: inline-flex; gap: 2px; padding: 2px; background: var(--dt-inset); border: 1px solid var(--dt-line); border-radius: 6px; }
+#dt-comment .gc-seg button { position: relative; background: none; color: var(--dt-text-3); padding: 1px 6px; font-size: 10px; font-weight: 600; border-radius: 4px; }
+#dt-comment .gc-seg button.on { background: var(--dt-chip-on); }
+#dt-comment .gc-seg--icons { padding: 0; gap: 0; background: none; border: 0; }
+#dt-comment .gc-seg--icons button { width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border-radius: 6px; }
+#dt-comment .gc-seg--icons button.on { background: var(--dt-hover); color: var(--dt-text); }
+#dt-comment .gc-dot { position: absolute; top: 0; right: 0; width: 4px; height: 4px; border-radius: 50%; background: var(--dt-change); }
+
+/* list */
+#dt-comment .gc-empty { margin: 0; color: var(--dt-text-4); font-size: 10px; }
+#dt-comment .gc-title { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--dt-text-4); margin-bottom: -12px; }
+#dt-comment .gc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+#dt-comment .gc-list li { display: flex; gap: 4px; align-items: center; min-width: 0; }
+#dt-comment .gc-item { flex: 1; min-width: 0; min-height: 33px; display: flex; align-items: center; text-align: left; background: var(--dt-row); padding: 4px 8px; border-radius: 6px; }
+#dt-comment .gc-item:hover { background: var(--dt-hover); }
+#dt-comment .gc-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
+#dt-comment .gc-x { width: 8px; padding: 0; background: none; color: var(--dt-text-x); font-size: 12px; }
+#dt-comment .gc-clear { justify-self: start; margin-top: -12px; background: none; padding: 0; color: var(--dt-danger); font-size: 10px; }
+
+/* footer */
+#dt-comment .gc-actions { display: flex; gap: 4px; }
+#dt-comment .gc-primary { margin-left: auto; background: var(--dt-inverse); color: var(--dt-inverse-text); font-weight: 500; }
+#dt-comment .gc-status { margin: -4px 0 0; padding: 0 12px 12px; color: var(--dt-success); font-size: 10px; }
+#dt-comment .gc-status--error { color: var(--dt-danger); }
+#dt-comment .gc-undo { margin-left: 8px; padding: 0; background: none; color: var(--dt-text); text-decoration: underline; font-size: 10px; }
+
+/* comment box: 300 wide */
+#dt-comment .gc-box { position: fixed; z-index: 2147483002; display: grid; gap: 8px; padding: 8px; background: var(--dt-panel); color: var(--dt-text); border: 1px solid var(--dt-border); border-radius: 10px; box-shadow: var(--dt-shadow); }
+#dt-comment .gc-close { position: absolute; top: -10px; right: -10px; width: 22px; height: 22px; padding: 0; border-radius: 50%; background: var(--dt-panel); border: 1px solid var(--dt-border); color: var(--dt-text); font-size: 14px; line-height: 1; display: grid; place-items: center; box-shadow: 0 2px 8px rgb(0 0 0 / .5); }
+#dt-comment .gc-input { display: grid; gap: 8px; padding: 8px; background: var(--dt-input); border: 1px solid var(--dt-input-line); border-radius: 6px; cursor: text; }
 #dt-comment .gc-chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 #dt-comment .gc-chip { padding: 1px 6px; border-radius: 4px; background: var(--dt-change); color: var(--dt-inverse-text); font-size: 11px; font-weight: 500; }
-#dt-comment .gc-tag-btn { padding: 1px 6px; border-radius: 4px; background: var(--dt-chip-on); color: var(--dt-text-3); font-size: 11px; }
-#dt-comment .gc-tag-btn.is-on { color: var(--dt-inverse-text); }
+#dt-comment .gc-tag { padding: 1px 6px; border-radius: 4px; background: var(--dt-chip-on); color: var(--dt-text-3); font-size: 10px; font-weight: 600; }
 #dt-comment .gc-tag--animation { background: var(--dt-tag-animation) !important; }
 #dt-comment .gc-tag--spacing { background: var(--dt-tag-spacing) !important; }
 #dt-comment .gc-tag--size { background: var(--dt-tag-sizing) !important; }
-#dt-comment .gc-box textarea { width: 100%; resize: none; background: none; color: var(--dt-text); border: 0; padding: 0; outline: 0; font-size: 13px; }
-#dt-comment .gc-box textarea::placeholder { color: var(--dt-text-4); }
+#dt-comment .gc-box textarea { width: 100%; resize: none; background: none; color: var(--dt-text-btn); border: 0; padding: 0; outline: 0; }
+#dt-comment .gc-box textarea::placeholder { color: var(--dt-text-ph); }
 #dt-comment .gc-foot { display: flex; align-items: center; gap: 8px; }
-#dt-comment .gc-where { display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px; border-radius: 4px; background: var(--dt-chip); font-size: 10px; font-weight: 500; }
-#dt-comment .gc-where i { width: 5px; height: 5px; border-radius: 50%; background: var(--dt-change); }
+#dt-comment .gc-where { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 4px; background: var(--dt-chip); color: var(--dt-text-btn); font-size: 10px; font-weight: 600; line-height: 10px; }
+#dt-comment .gc-where i { width: 6px; height: 6px; border-radius: 50%; background: var(--dt-change); }
 #dt-comment .gc-kbd { margin-left: auto; font-size: 10px; color: var(--dt-text-4); }
-#dt-comment .gc-link { background: none; color: var(--dt-danger); padding: 0; font-size: 11px; }
-#dt-comment .gc-send { width: 22px; height: 22px; padding: 0; border-radius: 50%; background: var(--dt-inverse); color: var(--dt-inverse-text); font-weight: 700; }
+#dt-comment .gc-link { background: none; color: var(--dt-danger); padding: 0; font-size: 10px; }
+#dt-comment .gc-send { width: 18px; height: 18px; padding: 0; border-radius: 50%; background: var(--dt-inverse); color: var(--dt-inverse-text); font-size: 11px; font-weight: 700; line-height: 1; box-shadow: 0 1.6px 6.5px rgb(0 0 0 / .5); }
 `

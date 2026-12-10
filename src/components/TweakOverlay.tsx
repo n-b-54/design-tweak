@@ -19,6 +19,7 @@ import {usePathname} from 'next/navigation'
 
 import {
   BreakpointBar,
+  BreakpointIcons,
   MODES,
   PreviewStage,
   SNAP_WIDTH,
@@ -29,6 +30,7 @@ import {
   useViewportState,
 } from './TweakViewport'
 import {breakpointGuide, config, describeWidth, hasPrefix, stripPrefix} from '../config'
+import {Chevron} from './icons'
 import {THEME_CSS} from './theme'
 
 /** review password for sending from a staging site (same key as the Comment tool) */
@@ -144,30 +146,87 @@ function applyChanges(doc: Document, changes: Change[], page: string) {
 
 /* ---------- token discovery ---------- */
 
-const TOKEN_GROUPS: {key: string; label: string; match: (n: string) => boolean}[] = [
+const TOKEN_GROUPS: {
+  key: string
+  label: string
+  match: (n: string) => boolean
+}[] = [
   {key: 'space', label: 'Space', match: (n) => /^--space-/.test(n)},
-  {key: 'section', label: 'Section space', match: (n) => /^--section-space-/.test(n)},
-  {key: 'font-main', label: 'Type: main', match: (n) => /^--font-size-main-/.test(n)},
+  {
+    key: 'section',
+    label: 'Section space',
+    match: (n) => /^--section-space-/.test(n),
+  },
+  {
+    key: 'font-main',
+    label: 'Type: main',
+    match: (n) => /^--font-size-main-/.test(n),
+  },
   {
     key: 'font-other',
     label: 'Type: other',
     match: (n) => /^--font-size-/.test(n) && !/^--font-size-main-/.test(n),
   },
-  {key: 'container', label: 'Containers', match: (n) => /^--container-/.test(n)},
+  {
+    key: 'container',
+    label: 'Containers',
+    match: (n) => /^--container-/.test(n),
+  },
 ]
 
 const isLayout = (cs: CSSStyleDeclaration) => /flex|grid/.test(cs.display)
 const isFlex = (cs: CSSStyleDeclaration) => /flex/.test(cs.display)
 
 const CONTROLS: Control[] = [
-  {prop: 'margin-top', label: 'Space above', kind: 'token', groups: ['space', 'section']},
-  {prop: 'margin-bottom', label: 'Space below', kind: 'token', groups: ['space', 'section']},
-  {prop: 'padding-top', label: 'Inner top', kind: 'token', groups: ['space', 'section']},
-  {prop: 'padding-bottom', label: 'Inner bottom', kind: 'token', groups: ['space', 'section']},
-  {prop: 'padding-left', label: 'Inner left', kind: 'token', groups: ['space', 'section']},
-  {prop: 'padding-right', label: 'Inner right', kind: 'token', groups: ['space', 'section']},
-  {prop: 'gap', label: 'Gap between', kind: 'token', groups: ['space', 'section'], when: isLayout},
-  {prop: 'font-size', label: 'Size', kind: 'token', groups: ['font-main', 'font-other']},
+  {
+    prop: 'margin-top',
+    label: 'Space above',
+    kind: 'token',
+    groups: ['space', 'section'],
+  },
+  {
+    prop: 'margin-bottom',
+    label: 'Space below',
+    kind: 'token',
+    groups: ['space', 'section'],
+  },
+  {
+    prop: 'padding-top',
+    label: 'Inner top',
+    kind: 'token',
+    groups: ['space', 'section'],
+  },
+  {
+    prop: 'padding-bottom',
+    label: 'Inner bottom',
+    kind: 'token',
+    groups: ['space', 'section'],
+  },
+  {
+    prop: 'padding-left',
+    label: 'Inner left',
+    kind: 'token',
+    groups: ['space', 'section'],
+  },
+  {
+    prop: 'padding-right',
+    label: 'Inner right',
+    kind: 'token',
+    groups: ['space', 'section'],
+  },
+  {
+    prop: 'gap',
+    label: 'Gap between',
+    kind: 'token',
+    groups: ['space', 'section'],
+    when: isLayout,
+  },
+  {
+    prop: 'font-size',
+    label: 'Size',
+    kind: 'token',
+    groups: ['font-main', 'font-other'],
+  },
   {
     prop: 'line-height',
     label: 'Line height',
@@ -189,7 +248,12 @@ const CONTROLS: Control[] = [
       '1.75',
     ],
   },
-  {prop: 'max-width', label: 'Max width', kind: 'token', groups: ['container']},
+  {
+    prop: 'max-width',
+    label: 'Max width',
+    kind: 'token',
+    groups: ['container'],
+  },
   {
     // Line length in ch (ui/measure.ts, Heading): only on elements that have one
     prop: '--measure',
@@ -273,7 +337,6 @@ function resolveTokens(doc: Document): Record<string, TokenGroup> {
 
 /* ---------- element helpers ---------- */
 
-
 function selectorFor(el: Element): string {
   const parts: string[] = []
   let node: Element | null = el
@@ -341,9 +404,30 @@ function spacingBands(el: HTMLElement): Band[] {
   add({x: r.left, y: r.top - mt, w: r.width, h: mt, kind: 'margin', px: mt})
   add({x: r.left, y: r.bottom, w: r.width, h: mb, kind: 'margin', px: mb})
   add({x: r.left, y: r.top, w: r.width, h: pt, kind: 'padding', px: pt})
-  add({x: r.left, y: r.bottom - pb, w: r.width, h: pb, kind: 'padding', px: pb})
-  add({x: r.left, y: r.top + pt, w: pl, h: r.height - pt - pb, kind: 'padding', px: pl})
-  add({x: r.right - pr, y: r.top + pt, w: pr, h: r.height - pt - pb, kind: 'padding', px: pr})
+  add({
+    x: r.left,
+    y: r.bottom - pb,
+    w: r.width,
+    h: pb,
+    kind: 'padding',
+    px: pb,
+  })
+  add({
+    x: r.left,
+    y: r.top + pt,
+    w: pl,
+    h: r.height - pt - pb,
+    kind: 'padding',
+    px: pl,
+  })
+  add({
+    x: r.right - pr,
+    y: r.top + pt,
+    w: pr,
+    h: r.height - pt - pb,
+    kind: 'padding',
+    px: pr,
+  })
   if (/flex|grid/.test(cs.display)) {
     const kids = Array.from(el.children)
       .map((k) => k.getBoundingClientRect())
@@ -495,6 +579,9 @@ export type TweakOverlayProps = {
   tokens: boolean
   /** close both: the top bar's × */
   onClose: () => void
+  /** close one panel: its header × */
+  onCloseTweaks?: () => void
+  onCloseTokens?: () => void
   /** unsent counts, for the launcher dots */
   onCounts?: (c: {tweak: number; tokens: number}) => void
 }
@@ -508,7 +595,15 @@ export default function TweakOverlayGate(props: TweakOverlayProps) {
   return inFrame ? null : <TweakOverlay {...props} />
 }
 
-function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOverlayProps) {
+function TweakOverlay({
+  tweaks,
+  tokens: tokensOpen,
+  onClose,
+  onCloseTweaks,
+  onCloseTokens,
+  onCounts,
+}: TweakOverlayProps) {
+  const [tab, setTab] = useState<'canvas' | 'changes'>('canvas')
   // Tweak and Tokens are separate launcher toggles that share the top bar; either opens it
   const open = tweaks || tokensOpen
 
@@ -545,7 +640,10 @@ function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOver
   )
   const [openNote, setOpenNote] = useState<string | null>(null)
   // 'one' or a class name; resets to 'one' when the selection changes
-  const [scopeState, setScopeState] = useState<{el: HTMLElement | null; scope: string}>({
+  const [scopeState, setScopeState] = useState<{
+    el: HTMLElement | null
+    scope: string
+  }>({
     el: null,
     scope: 'one',
   })
@@ -694,12 +792,21 @@ function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOver
         el = null
       }
       if (el && el !== rawSelected) {
-        setScopeState((prev) => ({el, scope: prev.el === rawSelected ? prev.scope : 'one'}))
+        setScopeState((prev) => ({
+          el,
+          scope: prev.el === rawSelected ? prev.scope : 'one',
+        }))
         setSelected(el)
-        el.scrollIntoView({block: 'center', behavior: 'instant' as ScrollBehavior})
+        el.scrollIntoView({
+          block: 'center',
+          behavior: 'instant' as ScrollBehavior,
+        })
       } else if (!el) {
         const max = doc.documentElement.scrollHeight - win.innerHeight
-        win.scrollTo({top: scrollRatio.current * max, behavior: 'instant' as ScrollBehavior})
+        win.scrollTo({
+          top: scrollRatio.current * max,
+          behavior: 'instant' as ScrollBehavior,
+        })
       }
     }, 120)
     return () => clearTimeout(t)
@@ -713,7 +820,13 @@ function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOver
     let last = ''
     const loop = () => {
       const doc = vp.viewDoc()
-      const out: {id: string; n: number; x: number; y: number; here: boolean}[] = []
+      const out: {
+        id: string
+        n: number
+        x: number
+        y: number
+        here: boolean
+      }[] = []
       notes.forEach((nt, i) => {
         if (!doc || nt.page !== pathname || !nt.selector) return
         let el: Element | null = null
@@ -724,7 +837,13 @@ function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOver
         }
         if (!el) return
         const r = vp.toViewport(el.getBoundingClientRect(), el)
-        out.push({id: nt.id, n: i + 1, x: r.left, y: r.top, here: nt.bp === vp.bp})
+        out.push({
+          id: nt.id,
+          n: i + 1,
+          x: r.left,
+          y: r.top,
+          here: nt.bp === vp.bp,
+        })
       })
       const key = JSON.stringify(out)
       if (key !== last) {
@@ -846,7 +965,10 @@ function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOver
         text: (selected.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 60),
         property: prop,
         from: existing ? existing.from : from,
-        to: {value: isToken ? (toPx != null ? fmt(toPx) : '') : next, token: isToken ? next : null},
+        to: {
+          value: isToken ? (toPx != null ? fmt(toPx) : '') : next,
+          token: isToken ? next : null,
+        },
         css: isToken ? `var(${next})` : next,
       }
       setChanges((list) =>
@@ -874,7 +996,12 @@ function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOver
     setChanges((list) => {
       const moved = list
         .filter((c) => ids.has(c.id))
-        .map((c) => ({...c, selector: sel, scope: 'class' as const, className: cls}))
+        .map((c) => ({
+          ...c,
+          selector: sel,
+          scope: 'class' as const,
+          className: cls,
+        }))
       const clash = (c: Change) =>
         moved.some((m) => m.selector === c.selector && m.property === c.property && m.bp === c.bp)
       return [...list.filter((c) => !ids.has(c.id) && !clash(c)), ...moved]
@@ -941,7 +1068,10 @@ function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOver
     if (!selected) return null
     const src = nearby.some((n) => n.depth === 0) ? undefined : nearby.find((n) => n.depth > 0)?.el
     const label = layerLabel(selected)
-    return {label: label.name || label.tag, els: src ? [selected, src] : [selected]}
+    return {
+      label: label.name || label.tag,
+      els: src ? [selected, src] : [selected],
+    }
   }, [selected, nearby])
 
   // Same method as the Comment tool: everything goes to the repo inbox (/api/comments), and sent
@@ -972,6 +1102,19 @@ function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOver
     setStatus(null)
   }
 
+  const downloadMd = () => {
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(
+      new Blob([buildPrompt(changes, tokenDraft, notes)], {
+        type: 'text/markdown',
+      }),
+    )
+    a.download = `tweaks-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.md`
+    a.click()
+    URL.revokeObjectURL(a.href)
+    markSent('✓ Downloaded and cleared.')
+  }
+
   const copyPrompt = async () => {
     await navigator.clipboard.writeText(buildPrompt(changes, tokenDraft, notes))
     markSent('✓ Copied and cleared. Paste it into your agent.')
@@ -993,7 +1136,10 @@ function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOver
           notes,
           site: window.location.origin,
           prompt: buildPrompt(changes, tokenDraft, notes),
-          data: {changes: serialise(changes), tokens: tokenDraft?.payload ?? null},
+          data: {
+            changes: serialise(changes),
+            tokens: tokenDraft?.payload ?? null,
+          },
         }),
       })
       const json = await res.json().catch(() => ({}))
@@ -1048,7 +1194,7 @@ function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOver
       >
         ✕
       </button>
-      {status && (
+      {status && !(tweaks && !elMin) && !(tokensOpen && !tokMin) && (
         <div className={status.startsWith('✓') ? 'vp-status' : 'vp-status vp-status--error'}>
           {status}{' '}
           {lastSent && (
@@ -1068,6 +1214,33 @@ function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOver
     </div>
   )
 
+  /** Footer of each panel: the same outbox as the top bar (one send covers tweaks + tokens). */
+  const panelFoot = (
+    <>
+      <div className="gt-actions">
+        <button disabled={!total} onClick={copyPrompt}>
+          Copy prompt
+        </button>
+        <button disabled={!total} onClick={downloadMd}>
+          Download md
+        </button>
+        <button className="gt-primary" disabled={!total || sending} onClick={() => send()}>
+          {sending ? 'Sending…' : 'Send'}
+        </button>
+      </div>
+      {status && (
+        <p className={status.startsWith('✓') ? 'gt-status' : 'gt-status gt-status--error'}>
+          {status}
+          {lastSent && (
+            <button className="gt-undo" onClick={undoSent}>
+              Undo
+            </button>
+          )}
+        </p>
+      )}
+    </>
+  )
+
   const short = (name: string) =>
     name
       .replace(/^--/, '')
@@ -1075,7 +1248,10 @@ function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOver
       .replace(/^container-/, '')
 
   const renderControl = ({c, value, px, token, pending}: (typeof rows)[number]) => (
-    <label key={c.prop} className={pending ? 'gt-ctl gt-ctl--changed' : 'gt-ctl'}>
+    <label
+      key={c.prop}
+      className={`gt-ctl${pending ? ' gt-ctl--changed' : ''}${c.kind === 'token' && (token || pending?.to.token) ? ' gt-ctl--token' : ''}`}
+    >
       <span>{c.label}</span>
       {c.prop === 'flex-direction' ? (
         <span className="gt-toggle">
@@ -1101,7 +1277,12 @@ function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOver
           return (
             <select
               value={cur}
-              onChange={(e) => apply(c.prop, e.target.value, false, {value: now, token: null})}
+              onChange={(e) =>
+                apply(c.prop, e.target.value, false, {
+                  value: now,
+                  token: null,
+                })
+              }
             >
               {!c.values.includes(cur) && <option value={cur}>{cur}</option>}
               {c.values.map((v) => (
@@ -1174,6 +1355,8 @@ function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOver
         <TokenPanel
           key={tokensKey}
           show={tokensOpen}
+          onClose={() => (onCloseTokens ?? onClose)()}
+          footer={panelFoot}
           minimized={tokMin}
           onToggleMin={() => setTokMin((m) => !m)}
           onDraft={setTokenDraft}
@@ -1191,7 +1374,10 @@ function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOver
               <button
                 key={p.id}
                 className={`gt-pin${p.here ? '' : ' gt-pin--other'}${openNote === p.id ? ' gt-pin--open' : ''}`}
-                style={{left: Math.max(4, p.x - 10), top: Math.max(4, p.y - 10)}}
+                style={{
+                  left: Math.max(4, p.x - 10),
+                  top: Math.max(4, p.y - 10),
+                }}
                 onClick={() => nt && revealNote(nt)}
                 title={nt ? `${nt.text}${p.here ? '' : ` (${modeMeta(nt.bp)?.label})`}` : ''}
               >
@@ -1220,7 +1406,6 @@ function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOver
             </div>
           ))}
 
-
         {tweaks && (
           <aside className={elMin ? 'gt-panel gt-panel--min' : 'gt-panel'} style={drag.style}>
             <header
@@ -1234,21 +1419,44 @@ function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOver
                 className="gt-min-btn"
                 onClick={() => (setElMin((m) => !m), setSelected(null))}
                 title={
-                  elMin
-                    ? 'Open panel (click elements to edit)'
-                    : 'Minimise panel (stops element picking)'
+                  elMin ? 'Open panel (click elements to edit)' : 'Minimise (stops element picking)'
                 }
               >
-                {elMin ? '▢' : '—'}
+                {elMin ? '+' : '–'}
+              </button>
+              <button
+                className="gt-min-btn gt-close-btn"
+                onClick={() => (onCloseTweaks ?? onClose)()}
+                title="Close"
+              >
+                ×
               </button>
             </header>
             {!elMin && (
-              <>
-                {!selected && (
-                  <p className="gt-muted gt-pad">Click anything on the page to edit it.</p>
+              <div className="gt-body">
+                <div className="gt-row">
+                  <div className="gt-tabs" role="tablist">
+                    {(['canvas', 'changes'] as const).map((t) => (
+                      <button
+                        key={t}
+                        role="tab"
+                        aria-selected={tab === t}
+                        className={tab === t ? 'on' : ''}
+                        onClick={() => setTab(t)}
+                      >
+                        {t === 'canvas' ? 'Canvas' : 'Changes'}
+                      </button>
+                    ))}
+                  </div>
+                  <BreakpointIcons marked={[...new Set(changes.map((c) => c.bp))]} />
+                </div>
+
+                {tab === 'canvas' && !selected && (
+                  <p className="gt-empty">Click anything on the page to edit it.</p>
                 )}
 
-                {selected &&
+                {tab === 'canvas' &&
+                  selected &&
                   (() => {
                     const label = layerLabel(selected)
                     const showAll = showAllFor === selected
@@ -1280,34 +1488,44 @@ function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOver
                     }
                     const hidden = rows.filter((r) => !visible(r)).length
                     return (
-                      <section className="gt-pad">
-                        <div className="gt-sel">
-                          <div
-                            className="gt-sel-name"
-                            title={Array.from(selected.classList).join(' ')}
-                          >
-                            <b>{label.name || label.tag}</b>
-                            {blockInfo(selected).blockType && (
-                              <span className="gt-muted">in {blockInfo(selected).blockType}</span>
-                            )}
+                      <>
+                        <div className="gt-sec">
+                          <div className="gt-sec-title">Element</div>
+                          <div className="gt-sel">
+                            <span
+                              className="gt-el-chip"
+                              title={Array.from(selected.classList).join(' ')}
+                            >
+                              {label.name || label.tag}
+                            </span>
+                            <button
+                              className={showLayers ? 'gt-layers on' : 'gt-layers'}
+                              onClick={() => setShowLayers((s) => !s)}
+                              title="Show the element tree"
+                            >
+                              Layers <Chevron />
+                            </button>
                           </div>
-                          <button
-                            onClick={() =>
-                              selected.parentElement && setSelected(selected.parentElement)
-                            }
-                            title="Select the parent element"
-                          >
-                            ↑
-                          </button>
-                          <button
-                            className={showLayers ? 'on' : ''}
-                            onClick={() => setShowLayers((s) => !s)}
-                            title="Show the element tree"
-                          >
-                            Layers
-                          </button>
+                          {showLayers && (
+                            <ul className="gt-tree" onMouseLeave={() => setHoverRect(null)}>
+                              <LayerNode
+                                el={
+                                  selected.closest('[data-block]') ??
+                                  selected.closest('header, footer, main') ??
+                                  selected.ownerDocument.body
+                                }
+                                depth={0}
+                                selected={selected}
+                                onSelect={setSelected}
+                                onHover={(el) =>
+                                  setHoverRect(
+                                    el ? vp.toViewport(el.getBoundingClientRect(), el) : null,
+                                  )
+                                }
+                              />
+                            </ul>
+                          )}
                         </div>
-
                         {(() => {
                           const goClasses = Array.from(selected.classList).filter((c) =>
                             hasPrefix(c),
@@ -1358,26 +1576,6 @@ function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOver
                           )
                         })()}
 
-                        {showLayers && (
-                          <ul className="gt-tree" onMouseLeave={() => setHoverRect(null)}>
-                            <LayerNode
-                              el={
-                                selected.closest('[data-block]') ??
-                                selected.closest('header, footer, main') ??
-                                selected.ownerDocument.body
-                              }
-                              depth={0}
-                              selected={selected}
-                              onSelect={setSelected}
-                              onHover={(el) =>
-                                setHoverRect(
-                                  el ? vp.toViewport(el.getBoundingClientRect(), el) : null,
-                                )
-                              }
-                            />
-                          </ul>
-                        )}
-
                         {source && (
                           <p className="gt-source">
                             The space around this comes from <b>.{source.label}</b> (
@@ -1415,154 +1613,96 @@ function TweakOverlay({tweaks, tokens: tokensOpen, onClose, onCounts}: TweakOver
                             {showAll ? 'Show less' : `Show all (${hidden} more)`}
                           </button>
                         )}
-                      </section>
+                      </>
                     )
                   })()}
 
-                <div className="gt-pad gt-comment">
-                  {/* Cursor-style composer: the context tag lives inside the input box */}
-                  <div
-                    className="gt-composer"
-                    onClick={(e) => {
-                      if (e.target === e.currentTarget)
-                        e.currentTarget.querySelector('textarea')?.focus()
-                    }}
-                  >
-                    <div className="gt-composer-tags">
-                      {noteTarget ? (
-                        <span
-                          className="gt-tag-chip"
-                          title="This comment is pinned to this element"
-                        >
-                          <span className="gt-tag-at">@</span>
-                          {layerLabel(noteTarget).name || layerLabel(noteTarget).tag}
-                          <span className="gt-tag-bp">{modeMeta(vp.bp).label}</span>
-                          <button
-                            onClick={() => setUntaggedFor(noteTarget)}
-                            title="Remove tag: comment on the whole page"
+                {tab === 'changes' &&
+                  (changes.length || notes.length ? (
+                    <div className="gt-sec">
+                      <div className="gt-sec-title">Changes</div>
+                      <ul className="gt-list">
+                        {notes.map((n, i) => (
+                          <li
+                            key={n.id}
+                            className={openNote === n.id ? 'gt-note gt-note--open' : 'gt-note'}
                           >
-                            ×
-                          </button>
-                        </span>
-                      ) : selected ? (
-                        <button
-                          className="gt-tag-chip gt-tag-chip--add"
-                          onClick={() => setUntaggedFor(null)}
-                          title="Tag the selected element"
-                        >
-                          <span className="gt-tag-at">@</span>
-                          {layerLabel(selected).name || layerLabel(selected).tag}
-                        </button>
-                      ) : (
-                        <span className="gt-tag-chip gt-tag-chip--add">
-                          <span className="gt-tag-at">@</span>click an element to tag it
-                        </span>
-                      )}
-                    </div>
-                    <textarea
-                      rows={2}
-                      value={noteText}
-                      placeholder={
-                        noteTarget ? 'What should change here?' : 'Comment on this page…'
-                      }
-                      onChange={(e) => setNoteText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) addNote()
-                      }}
-                    />
-                    <div className="gt-composer-foot">
-                      <span className="gt-muted">
-                        {noteTarget ? 'Pinned comment' : 'Page comment'} · ⌘↵
-                      </span>
-                      <button
-                        className="gt-send"
-                        disabled={!noteText.trim()}
-                        onClick={addNote}
-                        title="Add comment (⌘↵)"
-                        aria-label="Add comment"
-                      >
-                        ↑
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {(changes.length > 0 || notes.length > 0) && (
-                  <details className="gt-pad gt-changes">
-                    <summary>
-                      {changes.length} change{changes.length === 1 ? '' : 's'} · {notes.length}{' '}
-                      comment
-                      {notes.length === 1 ? '' : 's'}
-                    </summary>
-                    <ul>
-                      {notes.map((n, i) => (
-                        <li
-                          key={n.id}
-                          className={openNote === n.id ? 'gt-note gt-note--open' : 'gt-note'}
-                        >
-                          <button
-                            className="gt-link gt-note-where"
-                            onClick={() => revealNote(n)}
-                            title="Select this element"
-                          >
-                            <b>{i + 1}</b> {n.element ? n.element : 'page'}
-                          </button>
-                          <span className="gt-note-text">{n.text}</span>
-                          <span className="gt-bp">{modeMeta(n.bp)?.label}</span>
-                          <button
-                            className="gt-x"
-                            onClick={() => setNotes((list) => list.filter((x) => x.id !== n.id))}
-                            aria-label="Remove comment"
-                          >
-                            ×
-                          </button>
-                        </li>
-                      ))}
-                      {[...changes].reverse().map((ch) => {
-                        const widen = widenTarget(ch)
-                        return (
-                          <li key={ch.id}>
-                            <button
-                              className="gt-change-el"
-                              onClick={() => reveal(ch)}
-                              title={`${ch.page} · ${ch.selector}`}
-                            >
-                              {ch.scope === 'class' && ch.className
-                                ? `all .${stripPrefix(ch.className)}`
-                                : stripPrefix(
-                                    ch.classes.find((c) => hasPrefix(c)) ??
-                                      ch.selector.split(' > ').pop() ??
-                                      '',
-                                  )}
-                            </button>
-                            <span>
-                              {CONTROLS.find((c) => c.prop === ch.property)?.label ?? ch.property} →{' '}
-                              <b className="gt-change-to">
-                                {ch.to.token?.replace(/^--/, '') ?? ch.to.value}
-                              </b>
-                            </span>
-                            <span className={ch.bp === vp.bp ? 'gt-bp gt-bp--on' : 'gt-bp'}>
-                              {modeMeta(ch.bp)?.label ?? ch.breakpoint}
-                            </span>
-                            {widen && (
+                            <div className="gt-item">
                               <button
-                                className="gt-widen"
-                                onClick={() => promoteToClass(widen.cls, [ch])}
-                                title={`Apply this change to all ${widen.count} .${stripPrefix(widen.cls)} elements at ${modeMeta(ch.bp)?.label ?? ch.breakpoint}`}
+                                className="gt-link gt-note-where"
+                                onClick={() => revealNote(n)}
+                                title="Select this element"
                               >
-                                All .{stripPrefix(widen.cls)} ({widen.count})
+                                <b>{i + 1}</b> {n.element ? n.element : 'page'}
                               </button>
-                            )}
-                            <button className="gt-x" onClick={() => undo(ch)} aria-label="Undo">
+                              <span className="gt-note-text">{n.text}</span>
+                              <span className="gt-bp">{modeMeta(n.bp)?.label}</span>
+                            </div>
+                            <button
+                              className="gt-x"
+                              onClick={() => setNotes((list) => list.filter((x) => x.id !== n.id))}
+                              aria-label="Remove comment"
+                            >
                               ×
                             </button>
                           </li>
-                        )
-                      })}
-                    </ul>
-                  </details>
-                )}
-              </>
+                        ))}
+                        {[...changes].reverse().map((ch) => {
+                          const widen = widenTarget(ch)
+                          return (
+                            <li key={ch.id}>
+                              <div className="gt-item">
+                                <button
+                                  className="gt-change-el"
+                                  onClick={() => reveal(ch)}
+                                  title={`${ch.page} · ${ch.selector}`}
+                                >
+                                  {ch.scope === 'class' && ch.className
+                                    ? `all .${stripPrefix(ch.className)}`
+                                    : stripPrefix(
+                                        ch.classes.find((c) => hasPrefix(c)) ??
+                                          ch.selector.split(' > ').pop() ??
+                                          '',
+                                      )}
+                                </button>
+                                <span>
+                                  {CONTROLS.find((c) => c.prop === ch.property)?.label ??
+                                    ch.property}{' '}
+                                  →{' '}
+                                  <b className="gt-change-to">
+                                    {ch.to.token?.replace(/^--/, '') ?? ch.to.value}
+                                  </b>
+                                </span>
+                                <span className={ch.bp === vp.bp ? 'gt-bp gt-bp--on' : 'gt-bp'}>
+                                  {modeMeta(ch.bp)?.label ?? ch.breakpoint}
+                                </span>
+                                {widen && (
+                                  <button
+                                    className="gt-widen"
+                                    onClick={() => promoteToClass(widen.cls, [ch])}
+                                    title={`Apply this change to all ${widen.count} .${stripPrefix(widen.cls)} elements at ${modeMeta(ch.bp)?.label ?? ch.breakpoint}`}
+                                  >
+                                    All .{stripPrefix(widen.cls)} ({widen.count})
+                                  </button>
+                                )}
+                              </div>
+                              <button className="gt-x" onClick={() => undo(ch)} aria-label="Undo">
+                                ×
+                              </button>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                      <button className="gt-clear" onClick={clearAll}>
+                        Clear all
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="gt-empty">No changes yet. Edit something on the Canvas tab.</p>
+                  ))}
+
+                {panelFoot}
+              </div>
             )}
           </aside>
         )}
@@ -1578,7 +1718,10 @@ function layerLabel(el: Element) {
   const main = go.find((c) => c.includes('__')) ?? go[0]
   if (main) return {tag: el.tagName.toLowerCase(), name: stripPrefix(main)}
   const block = (el as HTMLElement).dataset?.block
-  return {tag: el.tagName.toLowerCase(), name: block ? `block: ${block}` : ''}
+  return {
+    tag: el.tagName.toLowerCase(),
+    name: block ? `block: ${block}` : '',
+  }
 }
 
 function hasSpacing(el: Element) {
@@ -1646,102 +1789,110 @@ function LayerNode({
 }
 
 const CSS_TEXT = `
+/* crosshair over the page only: never over the tool's own UI or the launcher */
 html.dt-tweaking, html.dt-tweaking * { cursor: crosshair !important; }
-html.dt-tweaking #dt-tweak * { cursor: default !important; }
-html.dt-tweaking #dt-tweak :is(button:not(:disabled), select, summary) { cursor: pointer !important; }
-#dt-tweak, #dt-tweak * { box-sizing: border-box; font: 12px/1.4 var(--dt-font); letter-spacing: 0; text-transform: none; }
-#dt-tweak button { cursor: pointer; border: 1px solid var(--dt-line); background: var(--dt-hover); color: var(--dt-text); border-radius: 6px; padding: 4px 8px; }
+html.dt-tweaking :is(#dt-tweak, #dt-launcher) * { cursor: default !important; }
+html.dt-tweaking :is(#dt-tweak, #dt-launcher) :is(button:not(:disabled), button:not(:disabled) *, select, summary, summary *) { cursor: pointer !important; }
+html.dt-tweaking #dt-tweak input { cursor: text !important; }
+html.dt-tweaking #dt-tweak :is(.gt-head, .vp-bar) { cursor: grab !important; }
+#dt-tweak, #dt-tweak * { box-sizing: border-box; font: 400 12px/1.4 var(--dt-font); letter-spacing: 0; text-transform: none; -webkit-font-smoothing: antialiased; }
+#dt-tweak button { cursor: pointer; border: 0; background: var(--dt-active); color: var(--dt-text); border-radius: 6px; padding: 4px 8px; }
 #dt-tweak button:disabled { opacity: .4; cursor: default; }
-#dt-tweak .gt-badge { margin-left: 6px; background: var(--dt-change); border-radius: 999px; padding: 0 6px; }
-#dt-tweak .gt-panel { position: fixed; right: 16px; bottom: 56px; width: 320px; max-height: calc(100vh - 128px); overflow: auto; z-index: 2147483001; background: var(--dt-panel); color: var(--dt-text); border: 1px solid var(--dt-line); border-radius: 10px; box-shadow: 0 12px 40px #0008; }
-#dt-tweak .gt-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--dt-active); }
-#dt-tweak .gt-head > strong { margin-right: auto; display: flex; align-items: center; }
+#dt-tweak ul { list-style: none; margin: 0; padding: 0; }
+
+/* panel: 320 wide, header 33, body 10/12/12 with 16 between groups */
+#dt-tweak .gt-panel { position: fixed; right: 16px; bottom: 56px; width: 320px; max-height: calc(100vh - 128px); overflow: auto; z-index: 2147483001; background: var(--dt-panel); color: var(--dt-text); border: 1px solid var(--dt-border); border-radius: 10px; box-shadow: var(--dt-shadow); }
+#dt-tweak .gt-head { display: flex; align-items: center; gap: 4px; padding: 6px 12px; border-bottom: 1px solid var(--dt-border); }
+#dt-tweak .gt-head > strong { margin-right: auto; padding: 2px 8px; font-size: 11px; font-weight: 600; }
 #dt-tweak .gt-panel--min { overflow: hidden; }
 #dt-tweak .gt-panel--min .gt-head { border-bottom: 0; }
-html #dt-tweak .gt-min-btn { cursor: pointer !important; width: 20px; height: 20px; padding: 0; display: grid; place-items: center; border: 0; background: var(--dt-chip); color: var(--dt-text-3); border-radius: 5px; line-height: 1; }
-#dt-tweak .gt-head > strong { font-weight: 600; }
-#dt-tweak .gt-change-el { background: none; border: 0; padding: 0; color: var(--dt-text-4); font-size: 11px; }
-#dt-tweak .gt-change-to { color: var(--dt-change); font-weight: 500; }
-#dt-tweak .vp-actions { position: relative; display: flex; align-items: center; gap: 6px; }
-#dt-tweak .vp-actions > button { border: 0; background: var(--dt-chip); }
-#dt-tweak .vp-actions > .vp-clear { color: var(--dt-danger); background: rgb(250 77 77 / .15); }
-#dt-tweak .vp-actions > .gt-primary { background: var(--dt-inverse); color: var(--dt-inverse-text); }
-#dt-tweak .vp-actions > .vp-close { width: 20px; height: 20px; padding: 0; display: grid; place-items: center; border-radius: 50%; background: var(--dt-inverse); color: var(--dt-inverse-text); font-size: 10px; margin-left: 4px; }
-#dt-tweak .vp-status { position: absolute; top: calc(100% + 14px); left: 50%; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; white-space: nowrap; padding: 8px 12px; background: var(--dt-panel); border: 1px solid var(--dt-line); border-radius: 8px; font-size: 11px; color: var(--dt-success); box-shadow: var(--dt-shadow); }
-#dt-tweak .vp-status--error { color: var(--dt-danger); }
-#dt-tweak .vp-undo { background: none; border: 0; padding: 0; color: var(--dt-text); text-decoration: underline; font-size: 11px; }
-#dt-tweak .vp-status-x { background: none; border: 0; padding: 0 2px; color: var(--dt-text-3); }
-#dt-tweak .gt-pad { padding: 10px 12px; }
+html #dt-tweak .gt-min-btn { cursor: pointer !important; width: 20px; height: 20px; padding: 0; display: grid; place-items: center; background: var(--dt-min); color: #b4b4b4; border-radius: 6px; font-size: 13px; line-height: 1; }
+html #dt-tweak .gt-close-btn { background: var(--dt-close); color: #d8d8d8; }
+#dt-tweak .gt-body { padding: 10px 12px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+#dt-tweak .gt-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#dt-tweak .gt-tabs { display: inline-flex; gap: 2px; padding: 2px; background: var(--dt-inset); border: 1px solid var(--dt-line); border-radius: 6px; }
+#dt-tweak .gt-tabs button { background: none; color: var(--dt-text-3); padding: 1px 6px; font-size: 10px; font-weight: 600; border-radius: 4px; }
+#dt-tweak .gt-tabs button.on { background: var(--dt-chip-on); }
+#dt-tweak .gt-empty { margin: 0; color: var(--dt-text-4); font-size: 10px; }
+#dt-tweak .gt-sec { display: grid; gap: 6px; }
+#dt-tweak .gt-sec-title { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--dt-text-4); }
 #dt-tweak .gt-muted { color: var(--dt-text-3); }
-#dt-tweak .gt-el { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
-#dt-tweak code { font-family: var(--dt-mono); color: var(--dt-change); }
-#dt-tweak .gt-chip { font-family: var(--dt-mono); font-size: 11px; background: var(--dt-active); border-radius: 4px; padding: 1px 5px; }
-#dt-tweak .gt-chip--go { background: var(--dt-change-soft); color: var(--dt-change); }
-#dt-tweak .gt-row-actions { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
-#dt-tweak .gt-controls { display: grid; gap: 6px; margin-top: 8px; }
-#dt-tweak .gt-ctl { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 8px; }
-#dt-tweak .gt-ctl--changed select { color: var(--dt-change); }
-#dt-tweak select { width: 100%; background: var(--dt-field); color: var(--dt-text-2); border: 1px solid var(--dt-hover); border-radius: 6px; padding: 5px 6px; font-family: var(--dt-mono); font-size: 11px; }
-#dt-tweak .gt-changes { border-top: 1px solid var(--dt-active); }
-#dt-tweak ul { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 4px; }
-#dt-tweak .gt-changes li { display: grid; grid-template-columns: auto 1fr auto auto auto; gap: 6px; align-items: center; }
-#dt-tweak .gt-link { background: none; border: 0; padding: 0; color: var(--dt-change); text-decoration: underline; }
-#dt-tweak .gt-x { padding: 0 6px; }
-#dt-tweak .gt-band { position: fixed; pointer-events: none; z-index: 2147482999; border: 1px dashed; display: flex; align-items: center; justify-content: center; }
-#dt-tweak .gt-band span { color: #000; font-size: 10px; font-weight: 700; padding: 0 4px; border-radius: 3px; }
-#dt-tweak .gt-ctl--zero > span { color: var(--dt-text-4); }
-#dt-tweak .gt-tree { margin-top: 8px; padding: 6px 8px; background: var(--dt-hover); border-radius: 6px; }
-#dt-tweak .gt-tree summary { cursor: pointer; font-weight: 600; }
-#dt-tweak .gt-tree ul { display: block; margin: 2px 0 0; max-height: 220px; overflow: auto; }
-#dt-tweak .gt-tree ul ul { max-height: none; overflow: visible; margin: 0; }
-#dt-tweak .gt-layer { display: flex; align-items: center; gap: 2px; border-radius: 4px; white-space: nowrap; }
-#dt-tweak .gt-layer:hover { background: var(--dt-change-soft); }
-#dt-tweak .gt-layer--sel { background: var(--dt-change-soft); }
-#dt-tweak .gt-layer button { background: none; border: 0; padding: 1px 2px; text-align: left; }
-#dt-tweak .gt-twisty { width: 14px; color: var(--dt-text-3); }
-#dt-tweak .gt-layer-name { overflow: hidden; text-overflow: ellipsis; }
-#dt-tweak .gt-dot { width: 6px; height: 6px; border-radius: 50%; background: #f59e0b; flex: none; }
-#dt-tweak .gt-changes { position: sticky; bottom: 0; background: var(--dt-panel); z-index: 1; }
-#dt-tweak .gt-changes ul { max-height: 160px; overflow: auto; }
-#dt-tweak .gt-changes li.gt-note { grid-template-columns: auto 1fr auto auto; }
-#dt-tweak .gt-hint { margin: 2px 0 4px; font-size: 11px; }
 #dt-tweak .gt-accent { color: var(--dt-change); }
-#dt-tweak .gt-bp { font-size: 10px; padding: 0 5px; border-radius: 999px; background: var(--dt-active); color: var(--dt-text-3); }
-#dt-tweak .gt-bp--on { background: var(--dt-change-soft); color: var(--dt-change); }
-#dt-tweak .gt-sel { display: flex; align-items: center; gap: 4px; }
-#dt-tweak .gt-sel-name { margin-right: auto; display: grid; min-width: 0; }
-#dt-tweak .gt-sel-name b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#dt-tweak .gt-sel button.on, #dt-tweak .gt-toggle button.on { background: var(--dt-chip-on); border-color: var(--dt-line); color: var(--dt-text); }
-#dt-tweak .gt-widen { padding: 1px 6px; font-size: 10px; border-radius: 999px; background: var(--dt-change-soft); border-color: var(--dt-change); color: var(--dt-change); white-space: nowrap; }
-#dt-tweak .gt-widen:hover { background: var(--dt-change); color: #fff; }
-#dt-tweak .gt-promote { margin-top: 8px; padding: 8px; display: grid; gap: 6px; font-size: 11px; background: var(--dt-change-soft); border: 1px solid var(--dt-change); border-radius: 6px; color: var(--dt-change); }
-#dt-tweak .gt-promote .gt-primary-sm { justify-self: start; background: var(--dt-inverse); border-color: var(--dt-inverse); color: var(--dt-inverse-text); font-weight: 600; }
-#dt-tweak .gt-source { margin: 8px 0 0; padding: 6px 8px; font-size: 11px; background: #f59e0b1a; border-radius: 6px; color: #fcd34d; }
-#dt-tweak .gt-sec { margin-top: 12px; display: grid; gap: 6px; }
-#dt-tweak .gt-sec-title { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--dt-text-4); }
+#dt-tweak .gt-link { background: none; padding: 0; color: var(--dt-change); text-decoration: underline; font-size: 10px; }
+#dt-tweak .gt-more { justify-self: start; }
+
+/* element row + layers */
+#dt-tweak .gt-sel { display: flex; align-items: center; gap: 6px; }
+#dt-tweak .gt-el-chip { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; border-radius: 4px; background: var(--dt-change); color: var(--dt-inverse-text); font-size: 11px; font-weight: 500; }
+#dt-tweak .gt-layers { display: inline-flex; align-items: center; gap: 4px; padding: 6px 8px; background: var(--dt-hover); color: var(--dt-text-3); font-size: 11px; line-height: 11px; }
+#dt-tweak .gt-layers.on { color: var(--dt-text); }
+#dt-tweak .gt-tree { padding: 6px 8px; background: var(--dt-field); border-radius: 6px; max-height: 220px; overflow: auto; }
+#dt-tweak .gt-tree ul { display: block; }
+#dt-tweak .gt-layer { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 4px; white-space: nowrap; }
+#dt-tweak .gt-layer:hover { background: var(--dt-hover); }
+#dt-tweak .gt-layer--sel { background: rgb(79 79 79 / .2); }
+#dt-tweak .gt-layer button { background: none; padding: 0; text-align: left; font-size: 11px; line-height: 13px; color: var(--dt-text-dim); }
+#dt-tweak .gt-layer-name .gt-muted { color: #fff; margin-right: 4px; }
+#dt-tweak .gt-layer--sel .gt-layer-name .gt-muted { color: var(--dt-change); }
+#dt-tweak .gt-layer--sel .gt-layer-name { color: var(--dt-text); }
+#dt-tweak .gt-layer .gt-twisty { width: 6px; color: var(--dt-text-x); font-size: 10px; }
+#dt-tweak .gt-layer-name { overflow: hidden; text-overflow: ellipsis; }
+#dt-tweak .gt-dot { width: 4px; height: 4px; border-radius: 50%; background: var(--dt-tag-spacing); flex: none; }
+
+/* controls: label 12 text-2, value field 151 wide */
+#dt-tweak .gt-ctl { display: grid; grid-template-columns: 1fr 151px; align-items: center; gap: 8px; min-height: 23px; }
+#dt-tweak .gt-ctl > span { color: var(--dt-text-2); }
+#dt-tweak .gt-ctl--zero > span { color: var(--dt-text-4); }
+#dt-tweak select { width: 100%; appearance: none; background: var(--dt-hover) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%23a3a3a3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 4px center; color: var(--dt-text-3); border: 0; border-radius: 6px; padding: 6px 18px 6px 8px; font-size: 11px; line-height: 11px; }
+#dt-tweak .gt-ctl--token select { font-family: var(--dt-mono); }
+#dt-tweak .gt-ctl--changed select { color: var(--dt-change); }
 #dt-tweak .gt-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-#dt-tweak .gt-more { margin-top: 10px; font-size: 11px; }
-#dt-tweak details.gt-changes summary { cursor: pointer; font-weight: 600; }
-#dt-tweak .gt-tree { margin-top: 8px; padding: 6px 8px; background: var(--dt-hover); border-radius: 6px; }
-#dt-tweak .gt-scope { margin-top: 8px; }
-#dt-tweak .gt-comment { border-top: 1px solid var(--dt-active); }
-#dt-tweak .gt-composer { display: grid; gap: 4px; padding: 6px; background: var(--dt-inset); border: 1px solid var(--dt-line); border-radius: 8px; }
-#dt-tweak .gt-composer:focus-within { border-color: #ffffff4d; }
-#dt-tweak .gt-composer-tags { display: flex; flex-wrap: wrap; gap: 4px; }
-#dt-tweak .gt-composer textarea { width: 100%; resize: none; background: none; color: var(--dt-text); border: 0; outline: 0; padding: 2px; font: inherit; }
-#dt-tweak .gt-composer-foot { display: flex; align-items: center; justify-content: space-between; font-size: 10px; }
-#dt-tweak .gt-send { width: 22px; height: 22px; padding: 0; border-radius: 50%; background: var(--dt-inverse); border-color: var(--dt-inverse); color: var(--dt-inverse-text); font-weight: 700; }
-#dt-tweak .gt-send:disabled { background: var(--dt-active); border-color: transparent; }
-#dt-tweak .gt-tag-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 2px 1px 6px; border-radius: 4px; background: var(--dt-active); border: 1px solid var(--dt-line); color: var(--dt-text); font-size: 11px; }
-#dt-tweak .gt-tag-chip button { background: none; border: 0; padding: 0 4px; color: var(--dt-text-3); }
-#dt-tweak .gt-tag-at { color: var(--dt-change); font-weight: 700; }
-#dt-tweak .gt-tag-bp { color: var(--dt-text-3); font-size: 10px; }
-#dt-tweak .gt-tag-chip--add { color: var(--dt-text-3); border-style: dashed; background: none; padding-right: 6px; }
-#dt-tweak .gt-note-where { color: var(--dt-change); }
-#dt-tweak .gt-note-text { white-space: normal; }
-html #dt-tweak .gt-pin { position: fixed; z-index: 2147483000; width: 22px; height: 22px; padding: 0; border-radius: 50% 50% 50% 2px; background: var(--dt-change); border: 2px solid #fff; color: #fff; font-size: 11px; font-weight: 700; line-height: 1; box-shadow: 0 2px 8px #0006; cursor: pointer !important; }
+#dt-tweak .gt-toggle button { padding: 4px; font-size: 11px; background: var(--dt-hover); color: var(--dt-text-3); }
+#dt-tweak .gt-toggle button.on { background: var(--dt-chip-on); color: var(--dt-text); }
+#dt-tweak .gt-scope { margin: 0; }
+#dt-tweak .gt-promote { padding: 8px; display: grid; gap: 6px; font-size: 10px; background: var(--dt-change-soft); border-radius: 6px; color: var(--dt-change); }
+#dt-tweak .gt-promote span { font-size: 10px; }
+#dt-tweak .gt-primary-sm { justify-self: start; background: var(--dt-inverse); color: var(--dt-inverse-text); font-weight: 500; }
+#dt-tweak .gt-source { margin: 0; padding: 6px 8px; font-size: 10px; background: rgb(244 128 52 / .12); border-radius: 6px; color: var(--dt-tag-spacing); }
+#dt-tweak .gt-source * { font-size: 10px; }
+
+/* changes list: rows .03, text 10, × outside */
+#dt-tweak .gt-list { display: grid; gap: 4px; max-height: 260px; overflow: auto; }
+#dt-tweak .gt-list li { display: flex; align-items: center; gap: 4px; min-width: 0; }
+#dt-tweak .gt-item { flex: 1; min-width: 0; min-height: 33px; display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 6px; background: var(--dt-row); overflow: hidden; white-space: nowrap; }
+#dt-tweak .gt-item, #dt-tweak .gt-item * { font-size: 10px; }
+#dt-tweak .gt-item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#dt-tweak .gt-change-el { flex: none; background: none; padding: 0; color: var(--dt-text-4); }
+#dt-tweak .gt-change-to { color: var(--dt-change); font-weight: 400; }
+#dt-tweak .gt-note-where { flex: none; color: var(--dt-text-4); text-decoration: none; }
+#dt-tweak .gt-note--open .gt-item { background: var(--dt-change-soft); }
+#dt-tweak .gt-bp { margin-left: auto; flex: none; color: var(--dt-text-4); }
+#dt-tweak .gt-widen { flex: none; padding: 1px 6px; border-radius: 4px; background: var(--dt-change-soft); color: var(--dt-change); }
+#dt-tweak .gt-x { width: 8px; padding: 0; background: none; color: var(--dt-text-x); font-size: 12px; }
+#dt-tweak .gt-clear { justify-self: start; background: none; padding: 0; color: var(--dt-danger); font-size: 10px; }
+
+/* footer */
+#dt-tweak .gt-actions { display: flex; gap: 4px; }
+#dt-tweak .gt-primary { margin-left: auto; background: var(--dt-inverse); color: var(--dt-inverse-text); font-weight: 500; }
+#dt-tweak .gt-status { margin: -12px 0 0; color: var(--dt-success); font-size: 10px; }
+#dt-tweak .gt-status--error { color: var(--dt-danger); }
+#dt-tweak .gt-undo { margin-left: 8px; padding: 0; background: none; color: var(--dt-text); text-decoration: underline; font-size: 10px; }
+
+/* top bar outbox */
+#dt-tweak .vp-actions { position: relative; display: flex; align-items: center; gap: 8px; }
+#dt-tweak .vp-actions > button { color: var(--dt-text-btn); }
+#dt-tweak .vp-actions > .vp-clear { color: var(--dt-danger); background: var(--dt-danger-soft); }
+#dt-tweak .vp-actions > .gt-primary { margin: 0; color: var(--dt-inverse-text); }
+#dt-tweak .vp-actions > .vp-close { width: 20px; height: 20px; padding: 0; display: grid; place-items: center; background: var(--dt-close); color: #d8d8d8; font-size: 9px; }
+#dt-tweak .vp-status { position: absolute; top: calc(100% + 14px); right: 0; display: flex; gap: 8px; align-items: center; white-space: nowrap; padding: 8px 12px; background: var(--dt-panel); border: 1px solid var(--dt-border); border-radius: 8px; font-size: 11px; font-weight: 500; color: var(--dt-success); box-shadow: var(--dt-shadow); }
+#dt-tweak .vp-status--error { color: var(--dt-danger); }
+#dt-tweak .vp-undo { background: none; padding: 0; color: var(--dt-text); text-decoration: underline; font-size: 11px; font-weight: 500; }
+#dt-tweak .vp-status-x { background: none; padding: 0 2px; color: var(--dt-text-3); }
+
+/* page overlays */
+#dt-tweak .gt-band { position: fixed; pointer-events: none; z-index: 2147482999; border: 1px dashed; display: flex; align-items: center; justify-content: center; }
+#dt-tweak .gt-band span { color: #000; font-size: 10px; font-weight: 600; padding: 0 4px; border-radius: 3px; }
+html #dt-tweak .gt-pin { position: fixed; z-index: 2147483000; width: 22px; height: 22px; padding: 0; border-radius: 50% 50% 50% 2px; background: var(--dt-change); border: 2px solid #fff; color: #fff; font-size: 11px; font-weight: 600; line-height: 1; box-shadow: 0 2px 8px #0006; cursor: pointer !important; }
 #dt-tweak .gt-pin--other { background: var(--dt-text-4); }
 #dt-tweak .gt-pin--open { outline: 2px solid var(--dt-change); outline-offset: 2px; }
-#dt-tweak .gt-note--open { background: var(--dt-change-soft); border-radius: 4px; }
-#dt-tweak .gt-primary { background: var(--dt-inverse); border-color: var(--dt-inverse); color: var(--dt-inverse-text); font-weight: 600; }
 `
