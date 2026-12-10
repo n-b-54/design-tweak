@@ -762,14 +762,22 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
             <div className="gc-body">
               <div className="gc-row">
                 <div className="gc-seg" role="tablist" aria-label="Show comments about">
+                  <button
+                    role="tab"
+                    aria-selected={!filter.length}
+                    className={filter.length ? '' : 'on'}
+                    onClick={() => setFilter([])}
+                  >
+                    All
+                  </button>
                   {SHOWN.map(({tag, label}) => (
                     <button
                       key={tag}
                       role="tab"
                       aria-selected={filter[0] === tag}
                       className={filter[0] === tag ? 'on' : ''}
-                      title={filter[0] === tag ? 'Click again to show all' : `Only ${label.toLowerCase()} comments`}
-                      onClick={() => setFilter((f) => (f[0] === tag ? [] : [tag]))}
+                      title={`Only ${label.toLowerCase()} comments`}
+                      onClick={() => setFilter([tag])}
                     >
                       {label}
                     </button>
@@ -802,6 +810,11 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
               ) : (
                 <>
                   <div className="gc-title">Comments</div>
+                  {!listed.length && (
+                    <p className="gc-empty">
+                      No {SHOWN.find((x) => x.tag === filter[0])?.label.toLowerCase()} comments yet.
+                    </p>
+                  )}
                   <ol className="gc-list">
                     {listed.map((n) => (
                       <li key={n.id}>

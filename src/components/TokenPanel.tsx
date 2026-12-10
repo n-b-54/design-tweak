@@ -181,6 +181,8 @@ function Num({
 /** Pending token changes, sent to the agent together with element tweaks. */
 export type TokenDraft = {
   count: number
+  /** breakpoints with a changed token value (for the blue dots) */
+  modes: string[]
   lines: string[]
   payload: {
     range?: {minViewport: number; maxViewport: number}
@@ -390,6 +392,28 @@ export default function TokenPanel({
       [kind]: {...e[kind], [mode]: {...(e[kind][mode] || {}), [key]: n}},
     }))
 
+  /** × on a changed row: put this breakpoint's value back to the saved one. */
+  const revertFixed = (kind: Kind, mode: string, key: string) =>
+    setFixedEdits((e) => {
+      const at = {...(e[kind][mode] || {})}
+      delete at[key]
+      return {...e, [kind]: {...e[kind], [mode]: at}}
+    })
+  const revertFluid = (key: string, w: number) =>
+    setFluidEdits((e) => {
+      const cur = e[key]
+      if (!cur) return e
+      const saved = savedStops(key)
+      const next: Stops = {...cur, [w]: valueAt(saved, w)}
+      const still = MODES.some(
+        (m) => valueAt(next, SNAP_WIDTH[m.key]) !== valueAt(saved, SNAP_WIDTH[m.key]),
+      )
+      const out = {...e}
+      if (still) out[key] = next
+      else delete out[key]
+      return out
+    })
+
   /** Pin a fluid token's value at this breakpoint's width; other breakpoints keep theirs. */
   const setFluidAt = (key: string, w: number, n: number) =>
     setFluidEdits((e) => {
@@ -474,6 +498,7 @@ export default function TokenPanel({
     changeList.length && range
       ? {
           count: changeList.length,
+          modes: [...new Set(changeList.flatMap((c) => (c.mode ? [c.mode] : [])))],
           lines: changeList.map((c) => `${c.token} · ${c.detail}`),
           payload: {
             range: rangeChanged ? range : undefined,
@@ -529,10 +554,11 @@ export default function TokenPanel({
   )
 
   type Row = {kind: Kind; key: string; fluid: boolean}
+  const editedModes = [...new Set(changeList.flatMap((c) => (c.mode ? [c.mode] : [])))]
   const colHead = (
     <div className="tp-colhead">
       <span>Token</span>
-      <BreakpointIcons />
+      <BreakpointIcons marked={editedModes} />
     </div>
   )
   const renderRow = ({kind, key, fluid}: Row) => {
@@ -554,19 +580,40 @@ export default function TokenPanel({
         valueAt(s, SNAP_WIDTH[mode]) !== valueAt(saved, SNAP_WIDTH[mode])
       const edited = MODES.some((m) => changedAt(m.key))
       return (
-        <div key={key} className="tp-row">
-          <span className={edited ? 'tp-name tp-name--changed' : 'tp-name'} title={name}>
-            {shortName(key)}
-            {summary((mode) => String(valueAt(s, SNAP_WIDTH[mode])), changedAt)}
-          </span>
-          <Num
-            value={valueAt(s, snapW)}
-            inherit={!pinnedAt(key, snapW)}
-            inheritTitle={`Not set at ${snapW}px: follows the fluid scale. Type a value to set ${bpMeta.label}.`}
-            changed={changedAt(bp)}
-            onChange={(n) => setFluidAt(key, snapW, n)}
-          />
-          {nowCell}
+        <div key={key} className="tp-line">
+          <div className="tp-row">
+            <span
+              className={changedAt(bp) ? 'tp-name tp-name--changed' : 'tp-name'}
+              title={
+                edited
+                  ? `${name} · changed at ${MODES.filter((m) => changedAt(m.key))
+                      .map((m) => m.label)
+                      .join(', ')}`
+                  : name
+              }
+            >
+              {name}
+              {summary((mode) => String(valueAt(s, SNAP_WIDTH[mode])), changedAt)}
+            </span>
+            <Num
+              value={valueAt(s, snapW)}
+              inherit={!pinnedAt(key, snapW)}
+              inheritTitle={`Not set at ${snapW}px: follows the fluid scale. Type a value to set ${bpMeta.label}.`}
+              changed={changedAt(bp)}
+              onChange={(n) => setFluidAt(key, snapW, n)}
+            />
+            {nowCell}
+          </div>
+          {changedAt(bp) && (
+            <button
+              className="tp-x"
+              onClick={() => revertFluid(key, snapW)}
+              title="Undo this change"
+              aria-label="Undo this change"
+            >
+              ×
+            </button>
+          )}
         </div>
       )
     }
@@ -575,22 +622,43 @@ export default function TokenPanel({
       fixedEdits[kind][mode]?.[key] != null && fixedEdits[kind][mode][key] !== base(kind, mode, key)
     const edited = MODES.some((m) => changedAt(m.key))
     return (
-      <div key={key} className="tp-row">
-        <span className={edited ? 'tp-name tp-name--changed' : 'tp-name'} title={name}>
-          {nameOf(kind, key)}
-          {summary(
-            (mode) => (inherits(kind, mode, key) ? '=D' : String(eff(kind, mode, key) ?? '–')),
-            changedAt,
-          )}
-        </span>
-        <Num
-          value={eff(kind, bp, key)}
-          inherit={inherits(kind, bp, key)}
-          inheritTitle="Same as Desktop until you change it"
-          changed={changedAt(bp)}
-          onChange={(n) => setFixed(kind, bp, key, n)}
-        />
-        {nowCell}
+      <div key={key} className="tp-line">
+        <div className="tp-row">
+          <span
+            className={changedAt(bp) ? 'tp-name tp-name--changed' : 'tp-name'}
+            title={
+              edited
+                ? `${name} · changed at ${MODES.filter((m) => changedAt(m.key))
+                    .map((m) => m.label)
+                    .join(', ')}`
+                : name
+            }
+          >
+            {name}
+            {summary(
+              (mode) => (inherits(kind, mode, key) ? '=D' : String(eff(kind, mode, key) ?? '–')),
+              changedAt,
+            )}
+          </span>
+          <Num
+            value={eff(kind, bp, key)}
+            inherit={inherits(kind, bp, key)}
+            inheritTitle="Same as Desktop until you change it"
+            changed={changedAt(bp)}
+            onChange={(n) => setFixed(kind, bp, key, n)}
+          />
+          {nowCell}
+        </div>
+        {changedAt(bp) && (
+          <button
+            className="tp-x"
+            onClick={() => revertFixed(kind, bp, key)}
+            title="Undo this change"
+            aria-label="Undo this change"
+          >
+            ×
+          </button>
+        )}
       </div>
     )
   }
@@ -648,7 +716,7 @@ export default function TokenPanel({
                     All
                   </button>
                 </div>
-                <BreakpointIcons />
+                <BreakpointIcons marked={editedModes} />
               </div>
 
               {error && <p className="gt-empty">{error}</p>}
@@ -737,7 +805,10 @@ export const TOKEN_PANEL_CSS = `
 #dt-tweak .tp-colhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 8px; margin-right: 12px; }
 #dt-tweak .tp-colhead > span { font-size: 10px; color: var(--dt-text-4); }
 #dt-tweak .tp-rows { display: grid; gap: 4px; }
-#dt-tweak .tp-row { display: flex; align-items: center; gap: 8px; min-height: 33px; padding: 4px 8px; margin-right: 12px; border-radius: 6px; background: var(--dt-row); }
+#dt-tweak .tp-line { display: flex; align-items: center; gap: 4px; }
+#dt-tweak .tp-row { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 33px; padding: 4px 8px; margin-right: 12px; border-radius: 6px; background: var(--dt-row); }
+#dt-tweak .tp-line:has(.tp-x) .tp-row { margin-right: 0; }
+#dt-tweak .tp-x { width: 8px; padding: 0; background: none; color: var(--dt-text-x); font-size: 12px; }
 #dt-tweak .tp-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--dt-mono); font-size: 11px; color: var(--dt-inverse); }
 #dt-tweak .tp-name--changed { color: var(--dt-change); }
 #dt-tweak .tp-sub { display: none; }

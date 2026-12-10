@@ -650,7 +650,7 @@ function TweakOverlay({
   const [matchRects, setMatchRects] = useState<DOMRect[]>([])
   const scope = scopeState.el === selected ? scopeState.scope : 'one'
   const setScope = (v: string) => setScopeState({el: selected, scope: v})
-  const [showLayers, setShowLayers] = useState(false)
+  const [showLayers, setShowLayers] = useState(true)
   // token edits live in the Tokens panel; it reports them here so both go out together
   const [tokenDraft, setTokenDraft] = useState<TokenDraft | null>(null)
   const [tokensKey, setTokensKey] = useState(0)
@@ -1037,6 +1037,8 @@ function TweakOverlay({
 
   const total = changes.length + (tokenDraft?.count ?? 0) + notes.length
   const tokenCount = tokenDraft?.count ?? 0
+  /** breakpoints with any unsent change: element tweaks or token values */
+  const changedModes = [...new Set([...changes.map((c) => c.bp), ...(tokenDraft?.modes ?? [])])]
   useEffect(() => {
     onCounts?.({tweak: changes.length + notes.length, tokens: tokenCount})
   }, [changes.length, notes.length, tokenCount, onCounts])
@@ -1295,25 +1297,30 @@ function TweakOverlay({
           )
         })()
       ) : c.kind === 'token' ? (
-        <select
+        <TokenSelect
           value={pending?.to.token ?? token ?? ''}
-          onChange={(e) => apply(c.prop, e.target.value, true, {value: fmt(px), token})}
-        >
-          {!token && !pending && (
-            <option value="">{Number.isFinite(px) ? `${Math.round(px)} (no token)` : value}</option>
+          empty={Number.isFinite(px) ? `${Math.round(px)} (no token)` : value}
+          was={
+            pending
+              ? `${pending.from.token ? short(pending.from.token) : pending.from.value}${pending.from.token && Number.isFinite(parseFloat(pending.from.value)) ? ` · ${Math.round(parseFloat(pending.from.value))}px` : ''}`
+              : null
+          }
+          groups={c.groups.flatMap((g) =>
+            tokens[g]?.tokens.length
+              ? [
+                  {
+                    label: tokens[g].label,
+                    options: tokens[g].tokens.map((t) => ({
+                      value: t.name,
+                      name: short(t.name),
+                      px: Math.round(t.px),
+                    })),
+                  },
+                ]
+              : [],
           )}
-          {c.groups.map((g) =>
-            tokens[g]?.tokens.length ? (
-              <optgroup key={g} label={tokens[g].label}>
-                {tokens[g].tokens.map((t) => (
-                  <option key={t.name} value={t.name}>
-                    {short(t.name)} · {Math.round(t.px)}px
-                  </option>
-                ))}
-              </optgroup>
-            ) : null,
-          )}
-        </select>
+          onChange={(v) => apply(c.prop, v, true, {value: fmt(px), token})}
+        />
       ) : (
         <select
           value={value}
@@ -1348,7 +1355,7 @@ function TweakOverlay({
         <style>{THEME_CSS + CSS_TEXT + TOKEN_PANEL_CSS + VIEWPORT_CSS}</style>
         {open && (
           <>
-            <BreakpointBar marked={[...new Set(changes.map((c) => c.bp))]}>{outbox}</BreakpointBar>
+            <BreakpointBar marked={changedModes}>{outbox}</BreakpointBar>
             <PreviewStage insetLeft={16} insetRight={16} />
           </>
         )}
@@ -1448,7 +1455,7 @@ function TweakOverlay({
                       </button>
                     ))}
                   </div>
-                  <BreakpointIcons marked={[...new Set(changes.map((c) => c.bp))]} />
+                  <BreakpointIcons marked={changedModes} />
                 </div>
 
                 {tab === 'canvas' && !selected && (
@@ -1711,6 +1718,105 @@ function TweakOverlay({
   )
 }
 
+/* ---------- token dropdown ---------- */
+
+/**
+ * Token picker: groups (SPACE, …), each option "name  px", the current one highlighted, and
+ * "Was …" under the list once the value has been changed.
+ */
+function TokenSelect({
+  value,
+  empty,
+  was,
+  groups,
+  onChange,
+}: {
+  value: string
+  /** shown when the element uses no token */
+  empty: string
+  /** the value before the change, or null when unchanged */
+  was: string | null
+  groups: {label: string; options: {value: string; name: string; px: number}[]}[]
+  onChange: (token: string) => void
+}) {
+  const [box, setBox] = useState<{left: number; top: number; maxH: number} | null>(null)
+  const btn = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!box) return
+    const close = (e: Event) => {
+      const t = e.target
+      if (!(t instanceof Node) || (!list.current?.contains(t) && !btn.current?.contains(t)))
+        setBox(null)
+    }
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setBox(null)
+    document.addEventListener('pointerdown', close, true)
+    document.addEventListener('keydown', key)
+    window.addEventListener('resize', close)
+    list.current?.querySelector('.on')?.scrollIntoView({block: 'center'})
+    return () => {
+      document.removeEventListener('pointerdown', close, true)
+      document.removeEventListener('keydown', key)
+      window.removeEventListener('resize', close)
+    }
+  }, [box])
+  const current = groups.flatMap((g) => g.options).find((o) => o.value === value)
+  const toggle = (e: React.MouseEvent) => {
+    e.preventDefault()
+    if (box) return setBox(null)
+    const r = btn.current!.getBoundingClientRect()
+    const W = 200
+    const below = window.innerHeight - r.bottom - 12
+    const above = r.top - 12
+    const down = below >= 240 || below >= above
+    const maxH = Math.min(360, down ? below : above)
+    const top = down ? r.bottom + 4 : r.top - 4 - maxH
+    setBox({left: Math.min(r.right - W, window.innerWidth - W - 8), top: Math.max(8, top), maxH})
+  }
+  return (
+    <>
+      <button ref={btn} type="button" className="gt-select" onClick={toggle} aria-expanded={!!box}>
+        <span>{current ? `--${current.name}` : empty}</span>
+        <Chevron />
+      </button>
+      {box && (
+        <div
+          ref={list}
+          className="gt-menu"
+          style={{left: box.left, top: box.top, maxHeight: box.maxH}}
+          role="listbox"
+        >
+          {groups.map((g, i) => (
+            <div key={g.label}>
+              {i > 0 && <hr />}
+              <div className="gt-menu-group">{g.label}</div>
+              {g.options.map((o) => (
+                <button
+                  key={o.value}
+                  type="button"
+                  role="option"
+                  aria-selected={o.value === value}
+                  className={o.value === value ? 'on' : ''}
+                  onClick={() => (onChange(o.value), setBox(null))}
+                >
+                  <span>{o.name}</span>
+                  <em>{o.px}px</em>
+                </button>
+              ))}
+            </div>
+          ))}
+          {was && (
+            <>
+              <hr />
+              <div className="gt-menu-was">Was: {was}</div>
+            </>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
 /* ---------- layers tree ---------- */
 
 function layerLabel(el: Element) {
@@ -1758,17 +1864,16 @@ function LayerNode({
     <li>
       <div
         className={el === selected ? 'gt-layer gt-layer--sel' : 'gt-layer'}
-        style={{paddingLeft: depth * 10}}
+        style={{paddingLeft: 6 + depth * 10}}
         onMouseEnter={() => onHover(el as HTMLElement)}
         onMouseLeave={() => onHover(null)}
       >
         <button className="gt-twisty" disabled={!kids.length} onClick={() => setOpen(!expanded)}>
-          {kids.length ? (expanded ? '▾' : '▸') : '·'}
+          {kids.length ? (expanded ? '▾' : '▸') : ''}
         </button>
         <button className="gt-layer-name" onClick={() => onSelect(el as HTMLElement)}>
           <span className="gt-muted">{tag}</span> {name}
         </button>
-        {hasSpacing(el) && <i className="gt-dot" title="Has margin, padding or gap" />}
       </div>
       {expanded && kids.length > 0 && (
         <ul>
@@ -1888,6 +1993,24 @@ html #dt-tweak .gt-close-btn { background: var(--dt-close); color: #d8d8d8; }
 #dt-tweak .vp-status--error { color: var(--dt-danger); }
 #dt-tweak .vp-undo { background: none; padding: 0; color: var(--dt-text); text-decoration: underline; font-size: 11px; font-weight: 500; }
 #dt-tweak .vp-status-x { background: none; padding: 0 2px; color: var(--dt-text-3); }
+
+/* token dropdown: 200 wide, #191919, options 11 + px 10 */
+#dt-tweak .gt-select { width: 100%; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 6px 4px 6px 8px; background: var(--dt-hover); color: var(--dt-text-3); font-size: 11px; line-height: 11px; text-align: left; }
+#dt-tweak .gt-select span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 11px; }
+#dt-tweak .gt-select svg { flex: none; color: var(--dt-text-3); }
+#dt-tweak .gt-ctl--token .gt-select span { font-family: var(--dt-mono); }
+#dt-tweak .gt-ctl--changed .gt-select span { color: var(--dt-change); }
+#dt-tweak .gt-menu { position: fixed; z-index: 2147483005; width: 200px; overflow: auto; padding: 4px; background: var(--dt-field); border: 1px solid var(--dt-border); border-radius: 8px; box-shadow: var(--dt-shadow); }
+#dt-tweak .gt-menu-group { padding: 6px 8px 2px; font-size: 9px; font-weight: 600; text-transform: uppercase; color: var(--dt-text-4); }
+#dt-tweak .gt-menu button { width: 100%; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 5px 8px; border-radius: 4px; background: none; text-align: left; }
+#dt-tweak .gt-menu button span { font-size: 11px; color: var(--dt-text-dim); }
+#dt-tweak .gt-menu button em { font-style: normal; font-size: 10px; color: var(--dt-text-4); }
+#dt-tweak .gt-menu button:hover { background: var(--dt-hover); }
+#dt-tweak .gt-menu button.on { background: var(--dt-chip-on); }
+#dt-tweak .gt-menu button.on span { color: var(--dt-text); }
+#dt-tweak .gt-menu button.on em { color: var(--dt-inverse); }
+#dt-tweak .gt-menu hr { border: 0; height: 1px; margin: 4px 5px; background: var(--dt-active); }
+#dt-tweak .gt-menu-was { padding: 5px 8px; font-size: 10px; color: var(--dt-text-4); }
 
 /* page overlays */
 #dt-tweak .gt-band { position: fixed; pointer-events: none; z-index: 2147482999; border: 1px dashed; display: flex; align-items: center; justify-content: center; }

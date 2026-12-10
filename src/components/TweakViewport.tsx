@@ -280,7 +280,7 @@ export const VIEWPORT_CSS = `
 #dt-tweak .vp-seg button { position: relative; width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 6px; background: none; color: var(--dt-text-3); }
 #dt-tweak .vp-seg button:hover { color: var(--dt-text); }
 #dt-tweak .vp-seg button.on { background: var(--dt-hover); color: var(--dt-text); }
-#dt-tweak .vp-dot { position: absolute; top: 0; right: 0; width: 4px; height: 4px; border-radius: 50%; background: var(--dt-change); }
+#dt-tweak .vp-dot { position: absolute; top: -1px; right: -1px; width: 5px; height: 5px; border-radius: 50%; background: var(--dt-change); box-shadow: 0 0 0 1.5px var(--dt-panel); }
 #dt-tweak .vp-readout { display: flex; gap: 8px; align-items: center; font-size: 11px; color: var(--dt-text-3); font-variant-numeric: tabular-nums; white-space: nowrap; margin-right: 50px; }
 #dt-tweak .vp-readout .gt-link { font-size: 10px; }
 #dt-tweak .vp-stage { position: fixed; inset: 0; z-index: 2147482990; background: #0d0d0df2; }
