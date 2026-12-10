@@ -705,33 +705,33 @@ export default function TokenPanel({
 export const TOKEN_PANEL_CSS = `
 #dt-tweak .tp-fab { right: 108px; border-color: #ffffff40; }
 #dt-tweak .tp-panel { right: auto; left: 16px; width: 400px; }
-#dt-tweak .tp-editing b { color: #ee552b; }
+#dt-tweak .tp-editing b { color: var(--dt-change); }
 #dt-tweak .tp-range-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
-#dt-tweak .tp-search { width: 100%; margin-top: 6px; background: #0d0d0d; color: #f5f5f5; border: 1px solid #ffffff26; border-radius: 6px; padding: 6px 8px; }
+#dt-tweak .tp-search { width: 100%; margin-top: 6px; background: var(--dt-inset); color: var(--dt-text); border: 1px solid var(--dt-line); border-radius: 6px; padding: 6px 8px; }
 #dt-tweak .tp-legend { margin-top: 6px; font-size: 11px; }
 #dt-tweak .tp-groups { padding: 0 12px; }
-#dt-tweak .tp-groups details { border-top: 1px solid #ffffff14; padding: 6px 0; }
+#dt-tweak .tp-groups details { border-top: 1px solid var(--dt-active); padding: 6px 0; }
 #dt-tweak .tp-groups summary { cursor: pointer; font-weight: 600; }
 #dt-tweak .tp-rows { display: grid; gap: 3px; margin-top: 4px; }
 #dt-tweak .tp-row { display: grid; grid-template-columns: 1fr 56px 32px; gap: 6px; align-items: center; }
 #dt-tweak .tp-note { margin: 4px 0; font-size: 11px; }
-#dt-tweak .tp-colhead { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: #6b6b6b; margin-top: 6px; }
-#dt-tweak .tp-colhead .on { color: #ee552b; text-align: right; }
+#dt-tweak .tp-colhead { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--dt-text-4); margin-top: 6px; }
+#dt-tweak .tp-colhead .on { color: var(--dt-change); text-align: right; }
 #dt-tweak .tp-colhead > span:last-child { text-align: right; }
 #dt-tweak .tp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: grid; }
-#dt-tweak .tp-name--changed { color: #ee552b; font-weight: 600; }
+#dt-tweak .tp-name--changed { color: var(--dt-change); font-weight: 600; }
 #dt-tweak .tp-sub { display: flex; gap: 2px; margin-top: 1px; }
-#dt-tweak .tp-sub button { background: none; border: 0; padding: 0 3px; font-size: 10px; font-weight: 400; color: #6b6b6b; border-radius: 3px; font-variant-numeric: tabular-nums; }
-#dt-tweak .tp-sub button.on { color: #f5f5f5; background: #ffffff14; }
-#dt-tweak .tp-sub button.changed { color: #ee552b; }
-#dt-tweak .tp-fluid { font-style: normal; font-size: 10px; color: #93c5fd; margin-left: 4px; }
-#dt-tweak .tp-num { width: 56px; background: #0d0d0d; color: #f5f5f5; border: 1px solid #3b82f6; border-radius: 4px; padding: 3px 4px; text-align: right; font-variant-numeric: tabular-nums; }
-#dt-tweak .tp-range-row .tp-num { border-color: #ffffff1f; }
-#dt-tweak .tp-num--inherit { color: #6b6b6b; font-style: italic; border-color: #ffffff1f; }
-#dt-tweak .tp-num--changed { border-color: #ee552b; color: #ffb59f; font-style: normal; }
-#dt-tweak .tp-now { text-align: right; color: #9a9a9a; font-variant-numeric: tabular-nums; }
-#dt-tweak .tp-used { border-bottom: 1px solid #ffffff14; }
-#dt-tweak .tp-used .gt-accent { color: #ee552b; }
+#dt-tweak .tp-sub button { background: none; border: 0; padding: 0 3px; font-size: 10px; font-weight: 400; color: var(--dt-text-4); border-radius: 3px; font-variant-numeric: tabular-nums; }
+#dt-tweak .tp-sub button.on { color: var(--dt-text); background: var(--dt-active); }
+#dt-tweak .tp-sub button.changed { color: var(--dt-change); }
+#dt-tweak .tp-fluid { font-style: normal; font-size: 10px; color: var(--dt-change); margin-left: 4px; }
+#dt-tweak .tp-num { width: 56px; background: var(--dt-inset); color: var(--dt-text); border: 1px solid var(--dt-change); border-radius: 4px; padding: 3px 4px; text-align: right; font-variant-numeric: tabular-nums; }
+#dt-tweak .tp-range-row .tp-num { border-color: var(--dt-line); }
+#dt-tweak .tp-num--inherit { color: var(--dt-text-4); font-style: italic; border-color: var(--dt-line); }
+#dt-tweak .tp-num--changed { border-color: var(--dt-change); color: var(--dt-change); font-style: normal; }
+#dt-tweak .tp-now { text-align: right; color: var(--dt-text-3); font-variant-numeric: tabular-nums; }
+#dt-tweak .tp-used { border-bottom: 1px solid var(--dt-active); }
+#dt-tweak .tp-used .gt-accent { color: var(--dt-change); }
 #dt-tweak .tp-changes { display: grid; gap: 3px; margin: 6px 0; max-height: 140px; overflow: auto; }
 #dt-tweak .tp-changes li { display: grid; grid-template-columns: auto 1fr; gap: 6px; }
 #dt-tweak .tp-changes .gt-link { text-align: left; }

@@ -234,23 +234,23 @@ export function useDraggablePanel() {
 }
 
 export const VIEWPORT_CSS = `
-#dt-tweak .vp-bar { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 2147483002; display: flex; gap: 10px; align-items: center; padding: 5px; background: #141414; border: 1px solid #ffffff1f; border-radius: 10px; box-shadow: 0 8px 30px #0008; color: #f5f5f5; }
+#dt-tweak .vp-bar { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 2147483002; display: flex; gap: 10px; align-items: center; padding: 5px; background: var(--dt-panel); border: 1px solid var(--dt-line); border-radius: 10px; box-shadow: 0 8px 30px #0008; color: var(--dt-text); }
 #dt-tweak .vp-seg { display: flex; gap: 3px; }
 #dt-tweak .vp-seg button { position: relative; display: grid; gap: 0; padding: 4px 10px; text-align: center; border-radius: 7px; border-color: transparent; background: none; }
-#dt-tweak .vp-seg button:hover { background: #ffffff12; }
-#dt-tweak .vp-seg button small { font-size: 10px; color: #9a9a9a; white-space: nowrap; }
-#dt-tweak .vp-seg button.on { background: #ee552b; }
+#dt-tweak .vp-seg button:hover { background: var(--dt-active); }
+#dt-tweak .vp-seg button small { font-size: 10px; color: var(--dt-text-3); white-space: nowrap; }
+#dt-tweak .vp-seg button.on { background: var(--dt-chip-on); color: var(--dt-text); }
 #dt-tweak .vp-seg button.on small { color: #fff; }
-#dt-tweak .vp-here { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: #3b82f6; box-shadow: 0 0 0 2px #141414; }
+#dt-tweak .vp-here { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--dt-change); box-shadow: 0 0 0 2px var(--dt-panel); }
 #dt-tweak .vp-readout { display: grid; padding: 0 8px 0 4px; font-variant-numeric: tabular-nums; min-width: 120px; }
 #dt-tweak .vp-readout .gt-link { font-size: 10px; text-align: left; }
 #dt-tweak .vp-readout .gt-muted { font-size: 10px; }
 #dt-tweak .vp-stage { position: fixed; inset: 0; z-index: 2147482990; background: #0d0d0df2; }
-#dt-tweak .vp-frame { position: absolute; box-shadow: 0 0 0 1px #ffffff26, 0 20px 60px #000a; background: #fff; }
+#dt-tweak .vp-frame { position: absolute; box-shadow: 0 0 0 1px var(--dt-line), 0 20px 60px #000a; background: #fff; }
 #dt-tweak .vp-frame iframe { border: 0; transform-origin: 0 0; display: block; }
-html #dt-tweak .vp-handle { position: absolute; top: 0; bottom: 0; right: -16px; width: 12px; border-radius: 6px; background: #ffffff26; cursor: ew-resize !important; display: flex; align-items: center; justify-content: center; }
-html #dt-tweak .vp-handle span { writing-mode: vertical-rl; font-size: 9px; color: #9a9a9a; }
-#dt-tweak .vp-handle:hover { background: #ee552b; }
+html #dt-tweak .vp-handle { position: absolute; top: 0; bottom: 0; right: -16px; width: 12px; border-radius: 6px; background: var(--dt-line); cursor: ew-resize !important; display: flex; align-items: center; justify-content: center; }
+html #dt-tweak .vp-handle span { writing-mode: vertical-rl; font-size: 9px; color: var(--dt-text-3); }
+#dt-tweak .vp-handle:hover { background: var(--dt-change); }
 html #dt-tweak .vp-shield { position: absolute; inset: 0; cursor: ew-resize !important; }
 html.dt-tweak-dragging, html.dt-tweak-dragging * { user-select: none !important; }
 html #dt-tweak .gt-head { cursor: grab !important; user-select: none; }

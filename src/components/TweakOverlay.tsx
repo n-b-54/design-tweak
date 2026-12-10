@@ -29,6 +29,7 @@ import {
   useViewportState,
 } from './TweakViewport'
 import {breakpointGuide, config, describeWidth, hasPrefix, stripPrefix} from '../config'
+import {THEME_CSS} from './theme'
 
 /** review password for sending from a staging site (same key as the Comment tool) */
 const PASS_KEY = 'dt-comment:pass'
@@ -1165,7 +1166,7 @@ function TweakOverlay() {
   return (
     <ViewportProvider value={vp}>
       <div ref={rootRef} id="dt-tweak" data-lenis-prevent>
-        <style>{CSS_TEXT + TOKEN_PANEL_CSS + VIEWPORT_CSS}</style>
+        <style>{THEME_CSS + CSS_TEXT + TOKEN_PANEL_CSS + VIEWPORT_CSS}</style>
         {open && (
           <>
             <BreakpointBar>{outbox}</BreakpointBar>
@@ -1180,11 +1181,11 @@ function TweakOverlay() {
           onDraft={setTokenDraft}
           focus={tokenFocus}
         />
-        {active && hoverRect && <div style={box(hoverRect, '#3b82f6', true)} />}
-        {active && selected && selRect && <div style={box(selRect, '#ee552b')} />}
+        {active && hoverRect && <div style={box(hoverRect, 'var(--dt-change)', true)} />}
+        {active && selected && selRect && <div style={box(selRect, 'var(--dt-change)')} />}
         {active &&
           selected &&
-          matchRects.map((r, i) => <div key={`m${i}`} style={box(r, '#ee552b', true)} />)}
+          matchRects.map((r, i) => <div key={`m${i}`} style={box(r, 'var(--dt-change)', true)} />)}
         {open &&
           pins.map((p) => {
             const nt = notes.find((x) => x.id === p.id)
@@ -1659,93 +1660,93 @@ const CSS_TEXT = `
 html.dt-tweaking, html.dt-tweaking * { cursor: crosshair !important; }
 html.dt-tweaking #dt-tweak * { cursor: default !important; }
 html.dt-tweaking #dt-tweak :is(button:not(:disabled), select, summary) { cursor: pointer !important; }
-#dt-tweak, #dt-tweak * { box-sizing: border-box; font: 12px/1.4 ui-sans-serif, system-ui, sans-serif; letter-spacing: 0; text-transform: none; }
-#dt-tweak button { cursor: pointer; border: 1px solid #ffffff26; background: #ffffff0f; color: #f5f5f5; border-radius: 6px; padding: 4px 8px; }
+#dt-tweak, #dt-tweak * { box-sizing: border-box; font: 12px/1.4 var(--dt-font); letter-spacing: 0; text-transform: none; }
+#dt-tweak button { cursor: pointer; border: 1px solid var(--dt-line); background: var(--dt-hover); color: var(--dt-text); border-radius: 6px; padding: 4px 8px; }
 #dt-tweak button:disabled { opacity: .4; cursor: default; }
-#dt-tweak .gt-fab { position: fixed; right: 16px; bottom: 16px; z-index: 2147483001; background: #0d0d0d; border-color: #ee552b; padding: 8px 14px; border-radius: 999px; font-weight: 600; }
-#dt-tweak .gt-badge { margin-left: 6px; background: #ee552b; border-radius: 999px; padding: 0 6px; }
-#dt-tweak .gt-panel { position: fixed; right: 16px; bottom: 16px; width: 320px; max-height: calc(100vh - 88px); overflow: auto; z-index: 2147483001; background: #141414; color: #f5f5f5; border: 1px solid #ffffff1f; border-radius: 10px; box-shadow: 0 12px 40px #0008; }
-#dt-tweak .gt-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid #ffffff1a; }
+#dt-tweak .gt-fab { position: fixed; right: 16px; bottom: 16px; z-index: 2147483001; background: var(--dt-inset); border-color: var(--dt-change); padding: 8px 14px; border-radius: 999px; font-weight: 600; }
+#dt-tweak .gt-badge { margin-left: 6px; background: var(--dt-change); border-radius: 999px; padding: 0 6px; }
+#dt-tweak .gt-panel { position: fixed; right: 16px; bottom: 16px; width: 320px; max-height: calc(100vh - 88px); overflow: auto; z-index: 2147483001; background: var(--dt-panel); color: var(--dt-text); border: 1px solid var(--dt-line); border-radius: 10px; box-shadow: 0 12px 40px #0008; }
+#dt-tweak .gt-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--dt-active); }
 #dt-tweak .gt-head > strong { margin-right: auto; display: flex; align-items: center; }
 #dt-tweak .gt-panel--min { overflow: hidden; }
 #dt-tweak .gt-panel--min .gt-head { border-bottom: 0; }
 html #dt-tweak .gt-min-btn { cursor: pointer !important; padding: 0 8px; line-height: 20px; }
-#dt-tweak .vp-actions { position: relative; display: flex; align-items: center; gap: 6px; padding-left: 10px; border-left: 1px solid #ffffff1f; }
-#dt-tweak .vp-count { font-size: 11px; color: #9a9a9a; white-space: nowrap; margin-right: 4px; }
-#dt-tweak .vp-count b { color: #ee552b; }
+#dt-tweak .vp-actions { position: relative; display: flex; align-items: center; gap: 6px; padding-left: 10px; border-left: 1px solid var(--dt-line); }
+#dt-tweak .vp-count { font-size: 11px; color: var(--dt-text-3); white-space: nowrap; margin-right: 4px; }
+#dt-tweak .vp-count b { color: var(--dt-change); }
 #dt-tweak .vp-close { background: none; border-color: transparent; }
-#dt-tweak .vp-status { position: absolute; top: calc(100% + 12px); right: 0; width: 340px; padding: 8px 10px; background: #141414; border: 1px solid #ffffff1f; border-radius: 8px; font-size: 11px; box-shadow: 0 8px 30px #0008; }
+#dt-tweak .vp-status { position: absolute; top: calc(100% + 12px); right: 0; width: 340px; padding: 8px 10px; background: var(--dt-panel); border: 1px solid var(--dt-line); border-radius: 8px; font-size: 11px; box-shadow: 0 8px 30px #0008; }
 #dt-tweak .gt-pad { padding: 10px 12px; }
-#dt-tweak .gt-muted { color: #9a9a9a; }
+#dt-tweak .gt-muted { color: var(--dt-text-3); }
 #dt-tweak .gt-el { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
-#dt-tweak code { font-family: ui-monospace, monospace; color: #93c5fd; }
-#dt-tweak .gt-chip { font-family: ui-monospace, monospace; font-size: 11px; background: #ffffff12; border-radius: 4px; padding: 1px 5px; }
-#dt-tweak .gt-chip--go { background: #ee552b33; color: #ffb59f; }
+#dt-tweak code { font-family: var(--dt-mono); color: var(--dt-change); }
+#dt-tweak .gt-chip { font-family: var(--dt-mono); font-size: 11px; background: var(--dt-active); border-radius: 4px; padding: 1px 5px; }
+#dt-tweak .gt-chip--go { background: var(--dt-change-soft); color: var(--dt-change); }
 #dt-tweak .gt-row-actions { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
 #dt-tweak .gt-controls { display: grid; gap: 6px; margin-top: 8px; }
 #dt-tweak .gt-ctl { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 8px; }
-#dt-tweak .gt-ctl--changed > span { color: #ee552b; font-weight: 600; }
-#dt-tweak select { width: 100%; background: #0d0d0d; color: #f5f5f5; border: 1px solid #ffffff26; border-radius: 6px; padding: 4px 6px; }
-#dt-tweak .gt-changes { border-top: 1px solid #ffffff1a; }
+#dt-tweak .gt-ctl--changed > span { color: var(--dt-change); font-weight: 600; }
+#dt-tweak select { width: 100%; background: var(--dt-inset); color: var(--dt-text); border: 1px solid var(--dt-line); border-radius: 6px; padding: 4px 6px; }
+#dt-tweak .gt-changes { border-top: 1px solid var(--dt-active); }
 #dt-tweak ul { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 4px; }
 #dt-tweak .gt-changes li { display: grid; grid-template-columns: auto 1fr auto auto auto; gap: 6px; align-items: center; }
-#dt-tweak .gt-link { background: none; border: 0; padding: 0; color: #ffb59f; text-decoration: underline; }
+#dt-tweak .gt-link { background: none; border: 0; padding: 0; color: var(--dt-change); text-decoration: underline; }
 #dt-tweak .gt-x { padding: 0 6px; }
 #dt-tweak .gt-band { position: fixed; pointer-events: none; z-index: 2147482999; border: 1px dashed; display: flex; align-items: center; justify-content: center; }
 #dt-tweak .gt-band span { color: #000; font-size: 10px; font-weight: 700; padding: 0 4px; border-radius: 3px; }
-#dt-tweak .gt-ctl--zero > span { color: #6b6b6b; }
-#dt-tweak .gt-tree { margin-top: 8px; padding: 6px 8px; background: #ffffff08; border-radius: 6px; }
+#dt-tweak .gt-ctl--zero > span { color: var(--dt-text-4); }
+#dt-tweak .gt-tree { margin-top: 8px; padding: 6px 8px; background: var(--dt-hover); border-radius: 6px; }
 #dt-tweak .gt-tree summary { cursor: pointer; font-weight: 600; }
 #dt-tweak .gt-tree ul { display: block; margin: 2px 0 0; max-height: 220px; overflow: auto; }
 #dt-tweak .gt-tree ul ul { max-height: none; overflow: visible; margin: 0; }
 #dt-tweak .gt-layer { display: flex; align-items: center; gap: 2px; border-radius: 4px; white-space: nowrap; }
-#dt-tweak .gt-layer:hover { background: #3b82f622; }
-#dt-tweak .gt-layer--sel { background: #ee552b33; }
+#dt-tweak .gt-layer:hover { background: var(--dt-change-soft); }
+#dt-tweak .gt-layer--sel { background: var(--dt-change-soft); }
 #dt-tweak .gt-layer button { background: none; border: 0; padding: 1px 2px; text-align: left; }
-#dt-tweak .gt-twisty { width: 14px; color: #9a9a9a; }
+#dt-tweak .gt-twisty { width: 14px; color: var(--dt-text-3); }
 #dt-tweak .gt-layer-name { overflow: hidden; text-overflow: ellipsis; }
 #dt-tweak .gt-dot { width: 6px; height: 6px; border-radius: 50%; background: #f59e0b; flex: none; }
-#dt-tweak .gt-changes { position: sticky; bottom: 0; background: #141414; z-index: 1; }
+#dt-tweak .gt-changes { position: sticky; bottom: 0; background: var(--dt-panel); z-index: 1; }
 #dt-tweak .gt-changes ul { max-height: 160px; overflow: auto; }
 #dt-tweak .gt-changes li.gt-note { grid-template-columns: auto 1fr auto auto; }
 #dt-tweak .gt-hint { margin: 2px 0 4px; font-size: 11px; }
-#dt-tweak .gt-accent { color: #ee552b; }
-#dt-tweak .gt-bp { font-size: 10px; padding: 0 5px; border-radius: 999px; background: #ffffff14; color: #9a9a9a; }
-#dt-tweak .gt-bp--on { background: #ee552b33; color: #ffb59f; }
+#dt-tweak .gt-accent { color: var(--dt-change); }
+#dt-tweak .gt-bp { font-size: 10px; padding: 0 5px; border-radius: 999px; background: var(--dt-active); color: var(--dt-text-3); }
+#dt-tweak .gt-bp--on { background: var(--dt-change-soft); color: var(--dt-change); }
 #dt-tweak .gt-sel { display: flex; align-items: center; gap: 4px; }
 #dt-tweak .gt-sel-name { margin-right: auto; display: grid; min-width: 0; }
 #dt-tweak .gt-sel-name b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#dt-tweak .gt-sel button.on, #dt-tweak .gt-toggle button.on { background: #ee552b; border-color: #ee552b; }
-#dt-tweak .gt-widen { padding: 1px 6px; font-size: 10px; border-radius: 999px; background: #ee552b26; border-color: #ee552b66; color: #ffd2c4; white-space: nowrap; }
-#dt-tweak .gt-widen:hover { background: #ee552b; color: #fff; }
-#dt-tweak .gt-promote { margin-top: 8px; padding: 8px; display: grid; gap: 6px; font-size: 11px; background: #ee552b1a; border: 1px solid #ee552b55; border-radius: 6px; color: #ffd2c4; }
-#dt-tweak .gt-promote .gt-primary-sm { justify-self: start; background: #ee552b; border-color: #ee552b; font-weight: 600; }
+#dt-tweak .gt-sel button.on, #dt-tweak .gt-toggle button.on { background: var(--dt-chip-on); border-color: var(--dt-line); color: var(--dt-text); }
+#dt-tweak .gt-widen { padding: 1px 6px; font-size: 10px; border-radius: 999px; background: var(--dt-change-soft); border-color: var(--dt-change); color: var(--dt-change); white-space: nowrap; }
+#dt-tweak .gt-widen:hover { background: var(--dt-change); color: #fff; }
+#dt-tweak .gt-promote { margin-top: 8px; padding: 8px; display: grid; gap: 6px; font-size: 11px; background: var(--dt-change-soft); border: 1px solid var(--dt-change); border-radius: 6px; color: var(--dt-change); }
+#dt-tweak .gt-promote .gt-primary-sm { justify-self: start; background: var(--dt-inverse); border-color: var(--dt-inverse); color: var(--dt-inverse-text); font-weight: 600; }
 #dt-tweak .gt-source { margin: 8px 0 0; padding: 6px 8px; font-size: 11px; background: #f59e0b1a; border-radius: 6px; color: #fcd34d; }
 #dt-tweak .gt-sec { margin-top: 12px; display: grid; gap: 6px; }
-#dt-tweak .gt-sec-title { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: #6b6b6b; }
+#dt-tweak .gt-sec-title { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--dt-text-4); }
 #dt-tweak .gt-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 #dt-tweak .gt-more { margin-top: 10px; font-size: 11px; }
 #dt-tweak details.gt-changes summary { cursor: pointer; font-weight: 600; }
-#dt-tweak .gt-tree { margin-top: 8px; padding: 6px 8px; background: #ffffff08; border-radius: 6px; }
+#dt-tweak .gt-tree { margin-top: 8px; padding: 6px 8px; background: var(--dt-hover); border-radius: 6px; }
 #dt-tweak .gt-scope { margin-top: 8px; }
-#dt-tweak .gt-comment { border-top: 1px solid #ffffff1a; }
-#dt-tweak .gt-composer { display: grid; gap: 4px; padding: 6px; background: #0d0d0d; border: 1px solid #ffffff26; border-radius: 8px; }
+#dt-tweak .gt-comment { border-top: 1px solid var(--dt-active); }
+#dt-tweak .gt-composer { display: grid; gap: 4px; padding: 6px; background: var(--dt-inset); border: 1px solid var(--dt-line); border-radius: 8px; }
 #dt-tweak .gt-composer:focus-within { border-color: #ffffff4d; }
 #dt-tweak .gt-composer-tags { display: flex; flex-wrap: wrap; gap: 4px; }
-#dt-tweak .gt-composer textarea { width: 100%; resize: none; background: none; color: #f5f5f5; border: 0; outline: 0; padding: 2px; font: inherit; }
+#dt-tweak .gt-composer textarea { width: 100%; resize: none; background: none; color: var(--dt-text); border: 0; outline: 0; padding: 2px; font: inherit; }
 #dt-tweak .gt-composer-foot { display: flex; align-items: center; justify-content: space-between; font-size: 10px; }
-#dt-tweak .gt-send { width: 24px; height: 24px; padding: 0; border-radius: 50%; background: #ee552b; border-color: #ee552b; font-weight: 700; }
-#dt-tweak .gt-send:disabled { background: #ffffff14; border-color: transparent; }
-#dt-tweak .gt-tag-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 2px 1px 6px; border-radius: 4px; background: #ffffff14; border: 1px solid #ffffff26; color: #f5f5f5; font-size: 11px; }
-#dt-tweak .gt-tag-chip button { background: none; border: 0; padding: 0 4px; color: #9a9a9a; }
-#dt-tweak .gt-tag-at { color: #ee552b; font-weight: 700; }
-#dt-tweak .gt-tag-bp { color: #9a9a9a; font-size: 10px; }
-#dt-tweak .gt-tag-chip--add { color: #9a9a9a; border-style: dashed; background: none; padding-right: 6px; }
-#dt-tweak .gt-note-where { color: #93c5fd; }
+#dt-tweak .gt-send { width: 22px; height: 22px; padding: 0; border-radius: 50%; background: var(--dt-inverse); border-color: var(--dt-inverse); color: var(--dt-inverse-text); font-weight: 700; }
+#dt-tweak .gt-send:disabled { background: var(--dt-active); border-color: transparent; }
+#dt-tweak .gt-tag-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 2px 1px 6px; border-radius: 4px; background: var(--dt-active); border: 1px solid var(--dt-line); color: var(--dt-text); font-size: 11px; }
+#dt-tweak .gt-tag-chip button { background: none; border: 0; padding: 0 4px; color: var(--dt-text-3); }
+#dt-tweak .gt-tag-at { color: var(--dt-change); font-weight: 700; }
+#dt-tweak .gt-tag-bp { color: var(--dt-text-3); font-size: 10px; }
+#dt-tweak .gt-tag-chip--add { color: var(--dt-text-3); border-style: dashed; background: none; padding-right: 6px; }
+#dt-tweak .gt-note-where { color: var(--dt-change); }
 #dt-tweak .gt-note-text { white-space: normal; }
-html #dt-tweak .gt-pin { position: fixed; z-index: 2147483000; width: 22px; height: 22px; padding: 0; border-radius: 50% 50% 50% 2px; background: #ee552b; border: 2px solid #fff; color: #fff; font-size: 11px; font-weight: 700; line-height: 1; box-shadow: 0 2px 8px #0006; cursor: pointer !important; }
-#dt-tweak .gt-pin--other { background: #6b6b6b; }
-#dt-tweak .gt-pin--open { outline: 2px solid #3b82f6; outline-offset: 2px; }
-#dt-tweak .gt-note--open { background: #3b82f622; border-radius: 4px; }
-#dt-tweak .gt-primary { background: #ee552b; border-color: #ee552b; color: #fff; }
+html #dt-tweak .gt-pin { position: fixed; z-index: 2147483000; width: 22px; height: 22px; padding: 0; border-radius: 50% 50% 50% 2px; background: var(--dt-change); border: 2px solid #fff; color: #fff; font-size: 11px; font-weight: 700; line-height: 1; box-shadow: 0 2px 8px #0006; cursor: pointer !important; }
+#dt-tweak .gt-pin--other { background: var(--dt-text-4); }
+#dt-tweak .gt-pin--open { outline: 2px solid var(--dt-change); outline-offset: 2px; }
+#dt-tweak .gt-note--open { background: var(--dt-change-soft); border-radius: 4px; }
+#dt-tweak .gt-primary { background: var(--dt-inverse); border-color: var(--dt-inverse); color: var(--dt-inverse-text); font-weight: 600; }
 `
