@@ -1250,7 +1250,7 @@ function TweakOverlay({
       .replace(/^container-/, '')
 
   const renderControl = ({c, value, px, token, pending}: (typeof rows)[number]) => (
-    <label
+    <div
       key={c.prop}
       className={`gt-ctl${pending ? ' gt-ctl--changed' : ''}${c.kind === 'token' && (token || pending?.to.token) ? ' gt-ctl--token' : ''}`}
     >
@@ -1277,28 +1277,28 @@ function TweakOverlay({
               : String(Math.round((px / fs) * 100) / 100)
           const cur = pending?.to.value ?? now
           return (
-            <select
+            <Dropdown
               value={cur}
-              onChange={(e) =>
-                apply(c.prop, e.target.value, false, {
-                  value: now,
-                  token: null,
-                })
-              }
-            >
-              {!c.values.includes(cur) && <option value={cur}>{cur}</option>}
-              {c.values.map((v) => (
-                <option key={v} value={v}>
-                  {v}
-                  {fs ? ` · ${Math.round(parseFloat(v) * fs)}px` : ''}
-                </option>
-              ))}
-            </select>
+              empty={cur}
+              was={pending ? String(pending.from.value) : null}
+              groups={[
+                {
+                  options: [...(c.values.includes(cur) ? [] : [cur]), ...c.values].map((v) => ({
+                    value: v,
+                    name: v,
+                    hint: fs && v !== 'normal' ? `${Math.round(parseFloat(v) * fs)}px` : undefined,
+                  })),
+                },
+              ]}
+              display={(o) => (o.hint ? `${o.name} · ${o.hint}` : o.name)}
+              onChange={(v) => apply(c.prop, v, false, {value: now, token: null})}
+            />
           )
         })()
       ) : c.kind === 'token' ? (
-        <TokenSelect
+        <Dropdown
           value={pending?.to.token ?? token ?? ''}
+          display={(o) => `--${o.name}`}
           empty={Number.isFinite(px) ? `${Math.round(px)} (no token)` : value}
           was={
             pending
@@ -1313,7 +1313,7 @@ function TweakOverlay({
                     options: tokens[g].tokens.map((t) => ({
                       value: t.name,
                       name: short(t.name),
-                      px: Math.round(t.px),
+                      hint: `${Math.round(t.px)}px`,
                     })),
                   },
                 ]
@@ -1322,19 +1322,22 @@ function TweakOverlay({
           onChange={(v) => apply(c.prop, v, true, {value: fmt(px), token})}
         />
       ) : (
-        <select
+        <Dropdown
           value={value}
-          onChange={(e) => apply(c.prop, e.target.value, false, {value, token: null})}
-        >
-          {!c.values.includes(value) && <option value={value}>{value}</option>}
-          {c.values.map((v) => (
-            <option key={v} value={v}>
-              {v.replace('flex-', '').replace('space-', 'space ')}
-            </option>
-          ))}
-        </select>
+          empty={value}
+          was={pending ? String(pending.from.value) : null}
+          groups={[
+            {
+              options: [...(c.values.includes(value) ? [] : [value]), ...c.values].map((v) => ({
+                value: v,
+                name: v.replace('flex-', '').replace('space-', 'space '),
+              })),
+            },
+          ]}
+          onChange={(v) => apply(c.prop, v, false, {value, token: null})}
+        />
       )}
-    </label>
+    </div>
   )
 
   const box = (r: DOMRect, color: string, dashed = false) => ({
@@ -1540,22 +1543,29 @@ function TweakOverlay({
                           if (!goClasses.length) return null
                           return (
                             <>
-                              <label className="gt-ctl gt-scope">
+                              <div className="gt-ctl gt-scope">
                                 <span>Apply to</span>
-                                <select value={scope} onChange={(e) => setScope(e.target.value)}>
-                                  <option value="one">Only this one</option>
-                                  {goClasses.map((c) => (
-                                    <option key={c} value={c}>
-                                      All .{stripPrefix(c)} (
-                                      {
-                                        selected.ownerDocument.querySelectorAll(`.${CSS.escape(c)}`)
-                                          .length
-                                      }
-                                      )
-                                    </option>
-                                  ))}
-                                </select>
-                              </label>
+                                <Dropdown
+                                  value={scope}
+                                  empty="Only this one"
+                                  groups={[
+                                    {options: [{value: 'one', name: 'Only this one'}]},
+                                    {
+                                      label: 'Every element with the class',
+                                      options: goClasses.map((c) => ({
+                                        value: c,
+                                        name: `All .${stripPrefix(c)}`,
+                                        hint: String(
+                                          selected.ownerDocument.querySelectorAll(
+                                            `.${CSS.escape(c)}`,
+                                          ).length,
+                                        ),
+                                      })),
+                                    },
+                                  ]}
+                                  onChange={setScope}
+                                />
+                              </div>
                               {scope !== 'one' && ownChanges.length > 0 && (
                                 <div className="gt-promote">
                                   <span>
@@ -1718,26 +1728,31 @@ function TweakOverlay({
   )
 }
 
-/* ---------- token dropdown ---------- */
+/* ---------- dropdown ---------- */
+
+type DropdownOption = {value: string; name: string; hint?: string}
 
 /**
  * Token picker: groups (SPACE, …), each option "name  px", the current one highlighted, and
  * "Was …" under the list once the value has been changed.
  */
-function TokenSelect({
+function Dropdown({
   value,
   empty,
-  was,
+  display,
+  was = null,
   groups,
   onChange,
 }: {
   value: string
-  /** shown when the element uses no token */
+  /** shown when the value is not one of the options */
   empty: string
+  /** button text for an option (default: its name) */
+  display?: (o: DropdownOption) => string
   /** the value before the change, or null when unchanged */
-  was: string | null
-  groups: {label: string; options: {value: string; name: string; px: number}[]}[]
-  onChange: (token: string) => void
+  was?: string | null
+  groups: {label?: string; options: DropdownOption[]}[]
+  onChange: (value: string) => void
 }) {
   const [box, setBox] = useState<{left: number; top: number; maxH: number} | null>(null)
   const btn = useRef<HTMLButtonElement>(null)
@@ -1746,18 +1761,34 @@ function TokenSelect({
     if (!box) return
     const close = (e: Event) => {
       const t = e.target
-      if (!(t instanceof Node) || (!list.current?.contains(t) && !btn.current?.contains(t)))
-        setBox(null)
+      if (t instanceof Node && (list.current?.contains(t) || btn.current?.contains(t))) return
+      setBox(null)
+      // a click on the page that closes the menu only closes it: don't pick an element too
+      if (
+        e.type === 'pointerdown' &&
+        t instanceof Node &&
+        !btn.current?.closest('#dt-tweak')?.contains(t)
+      ) {
+        const swallow = (ev: Event) => (ev.preventDefault(), ev.stopPropagation())
+        window.addEventListener('click', swallow, {capture: true, once: true})
+        setTimeout(() => window.removeEventListener('click', swallow, true), 500)
+      }
     }
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && setBox(null)
+    // Esc closes just the menu (not the selection): catch it before the page handlers
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      setBox(null)
+    }
     document.addEventListener('pointerdown', close, true)
-    document.addEventListener('keydown', key)
-    window.addEventListener('resize', close)
-    list.current?.querySelector('.on')?.scrollIntoView({block: 'center'})
+    window.addEventListener('keydown', key, true)
+    // centre the current option without scrolling anything else
+    const m = list.current
+    const on = m?.querySelector<HTMLElement>('.on')
+    if (m && on) m.scrollTop = on.offsetTop - m.clientHeight / 2 + on.offsetHeight / 2
     return () => {
       document.removeEventListener('pointerdown', close, true)
-      document.removeEventListener('keydown', key)
-      window.removeEventListener('resize', close)
+      window.removeEventListener('keydown', key, true)
     }
   }, [box])
   const current = groups.flatMap((g) => g.options).find((o) => o.value === value)
@@ -1776,7 +1807,7 @@ function TokenSelect({
   return (
     <>
       <button ref={btn} type="button" className="gt-select" onClick={toggle} aria-expanded={!!box}>
-        <span>{current ? `--${current.name}` : empty}</span>
+        <span>{current ? (display ? display(current) : current.name) : empty}</span>
         <Chevron />
       </button>
       {box && (
@@ -1787,9 +1818,9 @@ function TokenSelect({
           role="listbox"
         >
           {groups.map((g, i) => (
-            <div key={g.label}>
+            <div key={g.label ?? i}>
               {i > 0 && <hr />}
-              <div className="gt-menu-group">{g.label}</div>
+              {g.label && <div className="gt-menu-group">{g.label}</div>}
               {g.options.map((o) => (
                 <button
                   key={o.value}
@@ -1800,7 +1831,7 @@ function TokenSelect({
                   onClick={() => (onChange(o.value), setBox(null))}
                 >
                   <span>{o.name}</span>
-                  <em>{o.px}px</em>
+                  {o.hint && <em>{o.hint}</em>}
                 </button>
               ))}
             </div>
