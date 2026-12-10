@@ -967,7 +967,7 @@ function TweakOverlay() {
 
   const copyPrompt = async () => {
     await navigator.clipboard.writeText(buildPrompt(changes, tokenDraft, notes))
-    markSent('Prompt copied and cleared. Paste it into your agent.')
+    markSent('✓ Copied and cleared. Paste it into your agent.')
   }
 
   const [sending, setSending] = useState(false)
@@ -1001,8 +1001,8 @@ function TweakOverlay() {
       if (!res.ok) throw new Error(json.error ?? res.statusText)
       markSent(
         json.mode === 'github'
-          ? `Sent to the repo (branch "${json.branch}"). The developer will pick it up.`
-          : `Sent: saved ${json.file}. Tell your agent "do the comments".`,
+          ? `✓ Sent to the ${json.branch} branch.`
+          : '✓ Sent. Tell your agent "do the comments".',
       )
     } catch (e) {
       setStatus(`Send failed: ${(e as Error).message}. Use Copy prompt instead.`)
@@ -1025,27 +1025,14 @@ function TweakOverlay() {
   /** Same controls at the bottom of both panels: one way changes leave the browser. */
   const outbox = (
     <div className="vp-actions">
-      <span
-        className="vp-count"
-        title="Previews only, kept in this browser until sent to the agent"
-      >
-        {total ? (
-          <>
-            <b>{total}</b> unsent · {tokenDraft?.count ?? 0} token, {changes.length} element,{' '}
-            {notes.length} comment
-          </>
-        ) : (
-          'No changes'
-        )}
-      </span>
       <button disabled={!total} onClick={copyPrompt}>
         Copy prompt
       </button>
-      <button disabled={!total} onClick={clearAll}>
+      <button className="vp-clear" disabled={!total} onClick={clearAll}>
         Clear all
       </button>
       <button className="gt-primary" disabled={!total || sending} onClick={() => send()}>
-        {sending ? 'Sending…' : 'Send all to repo'}
+        {sending ? 'Sending…' : 'Send'}
       </button>
       <button
         className="vp-close"
@@ -1055,15 +1042,19 @@ function TweakOverlay() {
         ✕
       </button>
       {status && (
-        <div className="vp-status">
+        <div className={status.startsWith('✓') ? 'vp-status' : 'vp-status vp-status--error'}>
           {status}{' '}
           {lastSent && (
-            <button className="gt-link" onClick={undoSent}>
+            <button className="vp-undo" onClick={undoSent}>
               Undo
             </button>
-          )}{' '}
-          <button className="gt-link" onClick={() => (setStatus(null), setLastSent(null))}>
-            ok
+          )}
+          <button
+            className="vp-status-x"
+            onClick={() => (setStatus(null), setLastSent(null))}
+            aria-label="Dismiss"
+          >
+            ×
           </button>
         </div>
       )}
@@ -1128,7 +1119,7 @@ function TweakOverlay() {
               <optgroup key={g} label={tokens[g].label}>
                 {tokens[g].tokens.map((t) => (
                   <option key={t.name} value={t.name}>
-                    {short(t.name)} · {Math.round(t.px)}
+                    {short(t.name)} · {Math.round(t.px)}px
                   </option>
                 ))}
               </optgroup>
@@ -1169,7 +1160,7 @@ function TweakOverlay() {
         <style>{THEME_CSS + CSS_TEXT + TOKEN_PANEL_CSS + VIEWPORT_CSS}</style>
         {open && (
           <>
-            <BreakpointBar>{outbox}</BreakpointBar>
+            <BreakpointBar marked={[...new Set(changes.map((c) => c.bp))]}>{outbox}</BreakpointBar>
             <PreviewStage insetLeft={16} insetRight={16} />
           </>
         )}
@@ -1237,12 +1228,7 @@ function TweakOverlay() {
               onDoubleClick={drag.reset}
               title="Drag to move · double-click to reset"
             >
-              <strong>
-                Elements{changes.length > 0 && <span className="gt-badge">{changes.length}</span>}
-              </strong>
-              <span className="gt-muted">
-                Editing <b className="gt-accent">{modeMeta(vp.bp).label}</b>
-              </span>
+              <strong title={`Editing ${modeMeta(vp.bp).label}`}>Tweaks</strong>
               <button
                 className="gt-min-btn"
                 onClick={() => (setElMin((m) => !m), setSelected(null))}
@@ -1536,21 +1522,23 @@ function TweakOverlay() {
                         return (
                           <li key={ch.id}>
                             <button
-                              className="gt-link"
+                              className="gt-change-el"
                               onClick={() => reveal(ch)}
                               title={`${ch.page} · ${ch.selector}`}
                             >
                               {ch.scope === 'class' && ch.className
                                 ? `all .${stripPrefix(ch.className)}`
-                                : (
+                                : stripPrefix(
                                     ch.classes.find((c) => hasPrefix(c)) ??
-                                    ch.selector.split(' > ').pop() ??
-                                    ''
-                                  ).replace(/^dt-/, '')}
+                                      ch.selector.split(' > ').pop() ??
+                                      '',
+                                  )}
                             </button>
                             <span>
-                              {ch.property.replace('-', ' ')} →{' '}
-                              <b>{ch.to.token?.replace(/^--/, '') ?? ch.to.value}</b>
+                              {CONTROLS.find((c) => c.prop === ch.property)?.label ?? ch.property} →{' '}
+                              <b className="gt-change-to">
+                                {ch.to.token?.replace(/^--/, '') ?? ch.to.value}
+                              </b>
                             </span>
                             <span className={ch.bp === vp.bp ? 'gt-bp gt-bp--on' : 'gt-bp'}>
                               {modeMeta(ch.bp)?.label ?? ch.breakpoint}
@@ -1670,12 +1658,19 @@ html.dt-tweaking #dt-tweak :is(button:not(:disabled), select, summary) { cursor:
 #dt-tweak .gt-head > strong { margin-right: auto; display: flex; align-items: center; }
 #dt-tweak .gt-panel--min { overflow: hidden; }
 #dt-tweak .gt-panel--min .gt-head { border-bottom: 0; }
-html #dt-tweak .gt-min-btn { cursor: pointer !important; padding: 0 8px; line-height: 20px; }
-#dt-tweak .vp-actions { position: relative; display: flex; align-items: center; gap: 6px; padding-left: 10px; border-left: 1px solid var(--dt-line); }
-#dt-tweak .vp-count { font-size: 11px; color: var(--dt-text-3); white-space: nowrap; margin-right: 4px; }
-#dt-tweak .vp-count b { color: var(--dt-change); }
-#dt-tweak .vp-close { background: none; border-color: transparent; }
-#dt-tweak .vp-status { position: absolute; top: calc(100% + 12px); right: 0; width: 340px; padding: 8px 10px; background: var(--dt-panel); border: 1px solid var(--dt-line); border-radius: 8px; font-size: 11px; box-shadow: 0 8px 30px #0008; }
+html #dt-tweak .gt-min-btn { cursor: pointer !important; width: 20px; height: 20px; padding: 0; display: grid; place-items: center; border: 0; background: var(--dt-chip); color: var(--dt-text-3); border-radius: 5px; line-height: 1; }
+#dt-tweak .gt-head > strong { font-weight: 600; }
+#dt-tweak .gt-change-el { background: none; border: 0; padding: 0; color: var(--dt-text-4); font-size: 11px; }
+#dt-tweak .gt-change-to { color: var(--dt-change); font-weight: 500; }
+#dt-tweak .vp-actions { position: relative; display: flex; align-items: center; gap: 6px; }
+#dt-tweak .vp-actions > button { border: 0; background: var(--dt-chip); }
+#dt-tweak .vp-actions > .vp-clear { color: var(--dt-danger); background: rgb(250 77 77 / .15); }
+#dt-tweak .vp-actions > .gt-primary { background: var(--dt-inverse); color: var(--dt-inverse-text); }
+#dt-tweak .vp-actions > .vp-close { width: 20px; height: 20px; padding: 0; display: grid; place-items: center; border-radius: 50%; background: var(--dt-inverse); color: var(--dt-inverse-text); font-size: 10px; margin-left: 4px; }
+#dt-tweak .vp-status { position: absolute; top: calc(100% + 14px); left: 50%; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; white-space: nowrap; padding: 8px 12px; background: var(--dt-panel); border: 1px solid var(--dt-line); border-radius: 8px; font-size: 11px; color: var(--dt-success); box-shadow: var(--dt-shadow); }
+#dt-tweak .vp-status--error { color: var(--dt-danger); }
+#dt-tweak .vp-undo { background: none; border: 0; padding: 0; color: var(--dt-text); text-decoration: underline; font-size: 11px; }
+#dt-tweak .vp-status-x { background: none; border: 0; padding: 0 2px; color: var(--dt-text-3); }
 #dt-tweak .gt-pad { padding: 10px 12px; }
 #dt-tweak .gt-muted { color: var(--dt-text-3); }
 #dt-tweak .gt-el { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
@@ -1685,8 +1680,8 @@ html #dt-tweak .gt-min-btn { cursor: pointer !important; padding: 0 8px; line-he
 #dt-tweak .gt-row-actions { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
 #dt-tweak .gt-controls { display: grid; gap: 6px; margin-top: 8px; }
 #dt-tweak .gt-ctl { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 8px; }
-#dt-tweak .gt-ctl--changed > span { color: var(--dt-change); font-weight: 600; }
-#dt-tweak select { width: 100%; background: var(--dt-inset); color: var(--dt-text); border: 1px solid var(--dt-line); border-radius: 6px; padding: 4px 6px; }
+#dt-tweak .gt-ctl--changed select { color: var(--dt-change); }
+#dt-tweak select { width: 100%; background: var(--dt-field); color: var(--dt-text-2); border: 1px solid var(--dt-hover); border-radius: 6px; padding: 5px 6px; font-family: var(--dt-mono); font-size: 11px; }
 #dt-tweak .gt-changes { border-top: 1px solid var(--dt-active); }
 #dt-tweak ul { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 4px; }
 #dt-tweak .gt-changes li { display: grid; grid-template-columns: auto 1fr auto auto auto; gap: 6px; align-items: center; }

@@ -12,6 +12,7 @@ import {createContext, useCallback, useContext, useEffect, useMemo, useRef, useS
 
 export {MODES, SNAP_WIDTH, currentMode, modeMeta} from '../config'
 import {MODES, SNAP_WIDTH, currentMode, modeMeta} from '../config'
+import {DeviceIcon} from './icons'
 
 /* ---------- shared state ---------- */
 
@@ -103,7 +104,14 @@ export function useViewportState(enabled: boolean): Viewport {
 
 /* ---------- top bar ---------- */
 
-export function BreakpointBar({children}: {children?: React.ReactNode}) {
+export function BreakpointBar({
+  children,
+  marked = [],
+}: {
+  children?: React.ReactNode
+  /** breakpoint keys that have unsent changes (shown with a blue dot) */
+  marked?: string[]
+}) {
   const v = useViewport()
   const pick = (key: string) => v.setFrameW(key === v.screenMode ? null : SNAP_WIDTH[key])
   return (
@@ -114,26 +122,24 @@ export function BreakpointBar({children}: {children?: React.ReactNode}) {
             key={m.key}
             className={m.key === v.bp ? 'on' : ''}
             onClick={() => pick(m.key)}
-            title={`${m.label} ${m.range}`}
+            title={`${m.label} ${m.range}${m.key === v.screenMode ? ' · your window' : ''}`}
+            aria-label={m.label}
           >
-            <b>{m.label}</b>
-            <small>{m.range}</small>
-            {m.key === v.screenMode && <i className="vp-here" title="Your window is this size" />}
+            <DeviceIcon w={m.snap} />
+            {marked.includes(m.key) && <i className="vp-dot" />}
           </button>
         ))}
       </div>
-      <div className="vp-readout">
-        <b>{v.viewW}px</b>
-        {v.frameW != null ? (
+      <div className="vp-readout" title={v.frameW != null ? 'Preview' : 'Your window'}>
+        {v.viewW} × {v.winH}
+        {v.frameW != null && (
           <button
             className="gt-link"
             onClick={() => v.setFrameW(null)}
             title="Stop previewing and use the real window"
           >
-            preview · back to window ×
+            back to window
           </button>
-        ) : (
-          <span className="gt-muted">your window</span>
         )}
       </div>
       {children}
@@ -234,17 +240,14 @@ export function useDraggablePanel() {
 }
 
 export const VIEWPORT_CSS = `
-#dt-tweak .vp-bar { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 2147483002; display: flex; gap: 10px; align-items: center; padding: 5px; background: var(--dt-panel); border: 1px solid var(--dt-line); border-radius: 10px; box-shadow: 0 8px 30px #0008; color: var(--dt-text); }
-#dt-tweak .vp-seg { display: flex; gap: 3px; }
-#dt-tweak .vp-seg button { position: relative; display: grid; gap: 0; padding: 4px 10px; text-align: center; border-radius: 7px; border-color: transparent; background: none; }
-#dt-tweak .vp-seg button:hover { background: var(--dt-active); }
-#dt-tweak .vp-seg button small { font-size: 10px; color: var(--dt-text-3); white-space: nowrap; }
+#dt-tweak .vp-bar { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 2147483002; display: flex; gap: 12px; align-items: center; padding: 8px; background: var(--dt-panel); border: 1px solid var(--dt-line); border-radius: 10px; box-shadow: var(--dt-shadow); color: var(--dt-text); }
+#dt-tweak .vp-seg { display: flex; gap: 2px; padding: 2px; background: var(--dt-inset); border: 1px solid var(--dt-hover); border-radius: 6px; }
+#dt-tweak .vp-seg button { position: relative; width: 22px; height: 20px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 4px; background: none; color: var(--dt-text-3); }
+#dt-tweak .vp-seg button:hover { color: var(--dt-text); }
 #dt-tweak .vp-seg button.on { background: var(--dt-chip-on); color: var(--dt-text); }
-#dt-tweak .vp-seg button.on small { color: #fff; }
-#dt-tweak .vp-here { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--dt-change); box-shadow: 0 0 0 2px var(--dt-panel); }
-#dt-tweak .vp-readout { display: grid; padding: 0 8px 0 4px; font-variant-numeric: tabular-nums; min-width: 120px; }
-#dt-tweak .vp-readout .gt-link { font-size: 10px; text-align: left; }
-#dt-tweak .vp-readout .gt-muted { font-size: 10px; }
+#dt-tweak .vp-dot { position: absolute; top: 1px; right: 1px; width: 4px; height: 4px; border-radius: 50%; background: var(--dt-change); }
+#dt-tweak .vp-readout { display: flex; gap: 8px; align-items: center; padding: 0 4px; font-size: 11px; color: var(--dt-text-3); font-variant-numeric: tabular-nums; white-space: nowrap; margin-right: 24px; }
+#dt-tweak .vp-readout .gt-link { font-size: 10px; }
 #dt-tweak .vp-stage { position: fixed; inset: 0; z-index: 2147482990; background: #0d0d0df2; }
 #dt-tweak .vp-frame { position: absolute; box-shadow: 0 0 0 1px var(--dt-line), 0 20px 60px #000a; background: #fff; }
 #dt-tweak .vp-frame iframe { border: 0; transform-origin: 0 0; display: block; }

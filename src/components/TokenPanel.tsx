@@ -552,10 +552,9 @@ export default function TokenPanel({
             onDoubleClick={drag.reset}
             title="Drag to move · double-click to reset"
           >
-            <strong>Tokens{editCount > 0 && <span className="gt-badge">{editCount}</span>}</strong>
-            <span className="tp-editing">
-              Editing <b>{bpMeta.label}</b>
-            </span>
+            <strong title={`Editing ${bpMeta.label}${editCount ? ` · ${editCount} changed` : ''}`}>
+              Tokens
+            </strong>
             <button
               className="gt-min-btn"
               onClick={onToggleMin}
