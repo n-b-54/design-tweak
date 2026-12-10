@@ -1,0 +1,738 @@
+'use client'
+
+/**
+ * Tokens panel (prototype).
+ *
+ * Edit the design tokens themselves, one breakpoint at a time (the breakpoint comes from
+ * the shared bar at the top of the screen):
+ * - fixed tokens: one value per breakpoint
+ * - fluid tokens: one value per breakpoint, pinned at that breakpoint's width and
+ *   scaling smoothly in between (so changing iPad doesn't move Mobile or Desktop)
+ * Changes preview live through an injected stylesheet that mirrors
+ * the project's token build. Changes are sent to the agent with the element tweaks.
+ */
+
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
+
+import {
+  MODES,
+  SNAP_WIDTH,
+  modeMeta,
+  useDraggablePanel,
+  useViewport,
+} from './TweakViewport'
+import {baseKey, config} from '../config'
+
+type Kind = 'containers' | 'sizes'
+type ModeValues = Record<string, Record<string, number>>
+type Stops = Record<string, number> // width (px) → value (px)
+type FluidMeta = {minPx: number; maxPx: number; stops?: Stops}
+type Data = {
+  containers: ModeValues
+  sizes: ModeValues
+  fluid: {tokens: Record<string, FluidMeta>}
+  config: {minViewport: number; maxViewport: number; rootFontSize: number}
+}
+type FixedEdits = Record<Kind, ModeValues>
+
+export const DRAFT_KEY = 'dt-tokens:draft'
+
+/* ---------- mirrors scripts/build-tokens.mjs ---------- */
+
+function toCssName(p: string) {
+  return `--${p
+    .replace(/\s+/g, '-')
+    .replace(/[/.]/g, '-')
+    .replace(/,/g, '-')
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .toLowerCase()}`
+}
+const f4 = (n: number) => String(Math.round(n * 10000) / 10000)
+
+function fluidClamp(minPx: number, maxPx: number, minV: number, maxV: number, root: number) {
+  if (minPx === maxPx) return `${f4(minPx / root)}rem`
+  const slope = (maxPx - minPx) / (maxV - minV)
+  const intercept = (minPx - slope * minV) / root
+  const lo = Math.min(minPx, maxPx) / root
+  const hi = Math.max(minPx, maxPx) / root
+  return `clamp(${f4(lo)}rem, ${f4(intercept)}rem + ${f4(slope * 100)}vi, ${f4(hi)}rem)`
+}
+
+const sortedStops = (s: Stops) =>
+  Object.entries(s)
+    .map(([w, v]) => [Number(w), v] as [number, number])
+    .sort((a, b) => a[0] - b[0])
+
+/** Value of a per-breakpoint fluid token at a given viewport width. */
+function valueAt(s: Stops, w: number) {
+  const pts = sortedStops(s)
+  if (w <= pts[0][0]) return pts[0][1]
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [w0, v0] = pts[i]
+    const [w1, v1] = pts[i + 1]
+    if (w <= w1) return Math.round((v0 + ((v1 - v0) * (w - w0)) / (w1 - w0)) * 10) / 10
+  }
+  return pts[pts.length - 1][1]
+}
+
+/** CSS for a fluid token: base declaration + min-width segments. */
+function stopsCss(name: string, s: Stops, root: number) {
+  const pts = sortedStops(s)
+  if (pts.length === 1)
+    return {base: `${name}: ${f4(pts[0][1] / root)}rem;`, media: [] as [number, string][]}
+  const seg = (i: number) => fluidClamp(pts[i][1], pts[i + 1][1], pts[i][0], pts[i + 1][0], root)
+  return {
+    base: `${name}: ${seg(0)};`,
+    media: pts.slice(1, -1).map(([w], i) => [w, `${name}: ${seg(i + 1)};`] as [number, string]),
+  }
+}
+
+/** Collect var(--x) names from every CSS rule currently applying to the element. */
+function collectVarRefs(el: Element, out: Set<string>) {
+  const win = el.ownerDocument.defaultView ?? window
+  const visit = (rules: CSSRuleList) => {
+    for (const rule of Array.from(rules)) {
+      const media = (rule as CSSMediaRule).media
+      if (media && 'cssRules' in rule) {
+        if (win.matchMedia(media.mediaText).matches) visit((rule as CSSMediaRule).cssRules)
+        continue
+      }
+      const sr = rule as CSSStyleRule
+      if (typeof sr.selectorText === 'string') {
+        let hit = false
+        try {
+          hit = el.matches(sr.selectorText)
+        } catch {
+          /* selector the browser can't test */
+        }
+        if (hit) for (const m of sr.style.cssText.matchAll(/var\((--[\w-]+)/g)) out.add(m[1])
+      }
+      if ('cssRules' in rule && !media) visit((rule as CSSGroupingRule).cssRules)
+    }
+  }
+  for (const sheet of Array.from(el.ownerDocument.styleSheets)) {
+    try {
+      visit(sheet.cssRules)
+    } catch {
+      /* cross-origin */
+    }
+  }
+}
+
+const cssNameFor = (kind: Kind, key: string) =>
+  kind === 'containers' ? toCssName(`container-${key}`) : toCssName(key)
+
+/* ---------- grouping ---------- */
+
+/** group labels in display order, from the project config (unlisted groups go last) */
+const groupLabels = () => config().tokenGroups ?? {}
+
+/* ---------- small number input that tolerates half-typed values ---------- */
+
+function Num({
+  value,
+  onChange,
+  changed,
+  inherit,
+  inheritTitle,
+}: {
+  value: number | undefined
+  onChange: (n: number) => void
+  changed?: boolean
+  inherit?: boolean
+  inheritTitle?: string
+}) {
+  const [text, setText] = useState(value == null ? '' : String(value))
+  const [focused, setFocused] = useState(false)
+  const shown = focused ? text : value == null ? '' : String(value)
+  return (
+    <input
+      className={`tp-num${changed ? ' tp-num--changed' : ''}${inherit ? ' tp-num--inherit' : ''}`}
+      title={inherit ? inheritTitle : undefined}
+      inputMode="decimal"
+      value={shown}
+      placeholder="–"
+      onFocus={() => (setText(value == null ? '' : String(value)), setFocused(true))}
+      onBlur={() => setFocused(false)}
+      onChange={(e) => {
+        setText(e.target.value)
+        const n = parseFloat(e.target.value)
+        if (Number.isFinite(n)) onChange(n)
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+        e.preventDefault()
+        const step = e.shiftKey ? 10 : 1
+        const n = Math.round(((value ?? 0) + (e.key === 'ArrowUp' ? step : -step)) * 10) / 10
+        setText(String(n))
+        onChange(n)
+      }}
+    />
+  )
+}
+
+/* ---------- panel ---------- */
+
+/** Pending token changes, sent to the agent together with element tweaks. */
+export type TokenDraft = {
+  count: number
+  lines: string[]
+  payload: {
+    range?: {minViewport: number; maxViewport: number}
+    fluid: Record<string, {stops: Stops}>
+    fixed: FixedEdits
+  }
+}
+
+export default function TokenPanel({
+  show,
+  minimized,
+  onToggleMin,
+  onDraft,
+  focus,
+}: {
+  show: boolean
+  minimized: boolean
+  onToggleMin: () => void
+  onDraft: (d: TokenDraft | null) => void
+  /** element selected in the Elements panel (+ the wrapper its spacing comes from) */
+  focus?: {label: string; els: Element[]} | null
+}) {
+  const open = show && !minimized
+  const v = useViewport()
+  const bp = v.bp
+  const bpMeta = modeMeta(bp)
+  const snapW = SNAP_WIDTH[bp]
+  const drag = useDraggablePanel()
+
+  const [data, setData] = useState<Data | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [range, setRange] = useState<{minViewport: number; maxViewport: number} | null>(null)
+  const [fluidEdits, setFluidEdits] = useState<Record<string, Stops>>({})
+  const [fixedEdits, setFixedEdits] = useState<FixedEdits>({containers: {}, sizes: {}})
+  const [query, setQuery] = useState('')
+  const [now, setNow] = useState<Record<string, number>>({})
+
+  const restoredDraft = useRef(false)
+  const load = useCallback(async () => {
+    const res = await fetch(config().tokensEndpoint)
+    const json = await res.json()
+    if (!res.ok) return setError(json.error || 'Could not load tokens')
+    setData(json)
+    setRange({minViewport: json.config.minViewport, maxViewport: json.config.maxViewport})
+    // first load: bring back unsaved edits from this browser
+    if (!restoredDraft.current) {
+      restoredDraft.current = true
+      try {
+        const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null')
+        if (d?.fluidEdits) setFluidEdits(d.fluidEdits)
+        if (d?.fixedEdits) setFixedEdits(d.fixedEdits)
+        if (d?.range) setRange(d.range)
+      } catch {
+        /* ignore bad storage */
+      }
+    }
+  }, [])
+
+  // load on page start so saved drafts preview even with the panel closed
+  useEffect(() => {
+    const t = setTimeout(load, 0)
+    return () => clearTimeout(t)
+  }, [load])
+
+  // keep unsaved edits in this browser so a reload doesn't lose them
+  useEffect(() => {
+    if (!restoredDraft.current || !data || !range) return
+    const empty =
+      !Object.keys(fluidEdits).length &&
+      !Object.values(fixedEdits.containers).length &&
+      !Object.values(fixedEdits.sizes).length &&
+      range.minViewport === data.config.minViewport &&
+      range.maxViewport === data.config.maxViewport
+    if (empty) localStorage.removeItem(DRAFT_KEY)
+    else localStorage.setItem(DRAFT_KEY, JSON.stringify({fluidEdits, fixedEdits, range}))
+  }, [data, range, fluidEdits, fixedEdits])
+
+  const rangeChanged =
+    !!data &&
+    !!range &&
+    (range.minViewport !== data.config.minViewport || range.maxViewport !== data.config.maxViewport)
+
+  /* fixed tokens */
+  const base = (kind: Kind, mode: string, key: string) => data?.[kind][mode]?.[key]
+  const eff = (kind: Kind, mode: string, key: string): number | undefined =>
+    fixedEdits[kind][mode]?.[key] ??
+    base(kind, mode, key) ??
+    (modeMeta(mode)?.inherits ? eff(kind, modeMeta(mode).inherits!, key) : undefined)
+  /** value not set yet on a breakpoint that inherits: shown greyed, follows its parent */
+  const inherits = (kind: Kind, mode: string, key: string) =>
+    !!modeMeta(mode)?.inherits && fixedEdits[kind][mode]?.[key] == null && base(kind, mode, key) == null
+
+  /* fluid tokens: saved stops, or the two-point min/max line across the fluid range */
+  const savedStops = (key: string, r = range): Stops => {
+    const meta = data!.fluid.tokens[key]
+    return meta.stops ?? {[r!.minViewport]: meta.minPx, [r!.maxViewport]: meta.maxPx}
+  }
+  const stopsOf = (key: string) => fluidEdits[key] ?? savedStops(key)
+  const pinnedAt = (key: string, w: number) => String(w) in stopsOf(key)
+
+  const editCount =
+    Object.keys(fluidEdits).length +
+    (['containers', 'sizes'] as Kind[]).reduce(
+      (n, k) => n + new Set(Object.values(fixedEdits[k]).flatMap((x) => Object.keys(x))).size,
+      0,
+    ) +
+    (rangeChanged ? 1 : 0)
+
+  /* live preview stylesheet */
+  const previewCss = useMemo(() => {
+    if (!data || !range) return ''
+    const root: string[] = []
+    const media: Record<string, string[]> = {}
+    const minW: Record<number, string[]> = {}
+    for (const key of Object.keys(data.fluid.tokens)) {
+      if (!fluidEdits[key] && !(rangeChanged && !data.fluid.tokens[key].stops)) continue
+      const css = stopsCss(toCssName(key), stopsOf(key), data.config.rootFontSize)
+      root.push(css.base)
+      for (const [w, line] of css.media) (minW[w] ||= []).push(line)
+    }
+    for (const kind of ['containers', 'sizes'] as Kind[]) {
+      const keys = new Set(Object.values(fixedEdits[kind]).flatMap((x) => Object.keys(x)))
+      for (const key of keys) {
+        const name = cssNameFor(kind, key)
+        // re-emit every breakpoint so cascade order inside this sheet stays correct
+        for (const m of MODES) {
+          const val = eff(kind, m.key, key)
+          if (val == null) continue
+          if (!m.mq) root.push(`${name}: ${val}px;`)
+          else (media[m.mq] ||= []).push(`${name}: ${val}px;`)
+        }
+      }
+    }
+    let css = root.length ? `:root{${root.join('')}}` : ''
+    for (const m of MODES)
+      if (m.mq && media[m.mq]) css += `@media ${m.mq}{:root{${media[m.mq].join('')}}}`
+    for (const w of Object.keys(minW)
+      .map(Number)
+      .sort((a, b) => a - b))
+      css += `@media (min-width: ${w}px){:root{${minW[w].join('')}}}`
+    return css
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, range, fluidEdits, fixedEdits, rangeChanged])
+
+  // mirror the live preview stylesheet into the snapped frame
+  useEffect(() => {
+    if (v.frameW == null) return
+    const doc = v.frameRef.current?.contentDocument
+    if (!doc?.head) return
+    let tag = doc.getElementById('dt-token-preview')
+    if (!tag) {
+      tag = doc.createElement('style')
+      tag.id = 'dt-token-preview'
+      doc.head.appendChild(tag)
+    }
+    tag.textContent = previewCss
+  }, [v.frameW, v.frameRef, v.frameLoads, previewCss])
+
+  // resolve each token to px at the width being viewed (after the preview applies)
+  useEffect(() => {
+    if (!open || !data) return
+    const id = requestAnimationFrame(() => {
+      const doc = v.viewDoc()
+      if (!doc?.body) return
+      const probe = doc.createElement('div')
+      probe.style.cssText = 'position:absolute;visibility:hidden;left:-9999px;top:0;max-width:none'
+      doc.body.appendChild(probe)
+      const out: Record<string, number> = {}
+      const names = [
+        ...Object.keys(data.containers[baseKey()] || {}).map((k) => cssNameFor('containers', k)),
+        ...Object.keys(data.sizes[baseKey()] || {}).map((k) => cssNameFor('sizes', k)),
+      ]
+      for (const n of names) {
+        probe.style.width = `var(${n})`
+        out[n] = parseFloat((doc.defaultView ?? window).getComputedStyle(probe).width)
+      }
+      probe.remove()
+      setNow(out)
+    })
+    return () => cancelAnimationFrame(id)
+  }, [open, data, previewCss, v])
+
+  const setFixed = (kind: Kind, mode: string, key: string, n: number) =>
+    setFixedEdits((e) => ({
+      ...e,
+      [kind]: {...e[kind], [mode]: {...(e[kind][mode] || {}), [key]: n}},
+    }))
+
+  /** Pin a fluid token's value at this breakpoint's width; other breakpoints keep theirs. */
+  const setFluidAt = (key: string, w: number, n: number) =>
+    setFluidEdits((e) => {
+      const cur = e[key] ?? savedStops(key)
+      // pin the current value at every breakpoint width first, so only this one moves
+      const pinned: Stops = {}
+      for (const m of MODES) pinned[SNAP_WIDTH[m.key]] = valueAt(cur, SNAP_WIDTH[m.key])
+      return {...e, [key]: {...cur, ...pinned, [w]: n}}
+    })
+
+  /* rows */
+  const groups = useMemo(() => {
+    if (!data) return []
+    const q = query.trim().toLowerCase()
+    const out: {id: string; label: string; rows: {kind: Kind; key: string; fluid: boolean}[]}[] = []
+    const push = (id: string, row: {kind: Kind; key: string; fluid: boolean}) => {
+      if (q && !row.key.toLowerCase().includes(q) && !id.includes(q)) return
+      let g = out.find((x) => x.id === id)
+      if (!g) out.push((g = {id, label: groupLabels()[id] ?? id, rows: []}))
+      g.rows.push(row)
+    }
+    for (const key of Object.keys(data.containers[baseKey()] || {}))
+      push('containers', {kind: 'containers', key, fluid: false})
+    for (const key of Object.keys(data.sizes[baseKey()] || {}))
+      push(key.split('.')[0], {kind: 'sizes', key, fluid: key in data.fluid.tokens})
+    const rank = (id: string) => (id in groupLabels() ? Object.keys(groupLabels()).indexOf(id) : 99)
+    return out.sort((a, b) => rank(a.id) - rank(b.id) || a.id.localeCompare(b.id))
+  }, [data, query])
+
+  const shortName = (key: string) => key.split('.').slice(1).join('.') || key
+  const nameOf = (kind: Kind, key: string) => (kind === 'containers' ? key : shortName(key))
+  const goTo = (mode: string) => v.setFrameW(mode === v.screenMode ? null : SNAP_WIDTH[mode])
+
+  // human-readable list of pending changes, with the breakpoint spelled out
+  const changeList: {id: string; token: string; detail: string; mode?: string}[] = []
+  if (data && range) {
+    if (rangeChanged)
+      changeList.push({
+        id: 'range',
+        token: 'Fluid range',
+        detail: `${data.config.minViewport}→${data.config.maxViewport}px  ⇒  ${range.minViewport}→${range.maxViewport}px`,
+      })
+    for (const [k, s] of Object.entries(fluidEdits))
+      for (const m of MODES) {
+        const before = valueAt(savedStops(k), SNAP_WIDTH[m.key])
+        const after = valueAt(s, SNAP_WIDTH[m.key])
+        if (before !== after)
+          changeList.push({
+            id: `${k}${m.key}`,
+            token: shortName(k),
+            detail: `${m.label}: ${before} → ${after}`,
+            mode: m.key,
+          })
+      }
+    for (const kind of ['containers', 'sizes'] as Kind[])
+      for (const m of MODES)
+        for (const [k, val] of Object.entries(fixedEdits[kind][m.key] || {}))
+          if (val !== base(kind, m.key, k))
+            changeList.push({
+              id: `${kind}${m.key}${k}`,
+              token: nameOf(kind, k),
+              detail: `${m.label}: ${base(kind, m.key, k) ?? '–'} → ${val}`,
+              mode: m.key,
+            })
+  }
+
+  // report pending token changes to the shared outbox (sent with element tweaks)
+  const draftJson = JSON.stringify(
+    changeList.length && range
+      ? {
+          count: changeList.length,
+          lines: changeList.map((c) => `${c.token} · ${c.detail}`),
+          payload: {
+            range: rangeChanged ? range : undefined,
+            fluid: Object.fromEntries(
+              Object.entries(fluidEdits).map(([k, st]) => [k, {stops: st}]),
+            ),
+            fixed: fixedEdits,
+          },
+        }
+      : null,
+  )
+  useEffect(() => {
+    onDraft(JSON.parse(draftJson))
+  }, [draftJson, onDraft])
+
+  const [showAllTokens, setShowAllTokens] = useState(false)
+  const usedRows = useMemo(() => {
+    if (!data || !focus?.els.length) return null
+    const byName = new Map<string, Row>()
+    for (const key of Object.keys(data.containers[baseKey()] || {}))
+      byName.set(cssNameFor('containers', key), {kind: 'containers', key, fluid: false})
+    for (const key of Object.keys(data.sizes[baseKey()] || {}))
+      byName.set(cssNameFor('sizes', key), {kind: 'sizes', key, fluid: key in data.fluid.tokens})
+    const names = new Set<string>()
+    for (const el of focus.els) collectVarRefs(el, names)
+    return Array.from(names)
+      .map((n) => byName.get(n))
+      .filter((r): r is Row => !!r)
+  }, [data, focus])
+
+  /** M · T · D · L · W values under a token name; click one to jump to that breakpoint. */
+  const summary = (valueFor: (mode: string) => string, changedAt: (mode: string) => boolean) => (
+    <span className="tp-sub">
+      {MODES.map((m) => (
+        <button
+          key={m.key}
+          className={`${m.key === bp ? 'on' : ''}${changedAt(m.key) ? ' changed' : ''}`}
+          onClick={() => goTo(m.key)}
+          title={`${m.label} (${m.range}): click to edit this breakpoint`}
+        >
+          {m.short} {valueFor(m.key)}
+        </button>
+      ))}
+    </span>
+  )
+
+  type Row = {kind: Kind; key: string; fluid: boolean}
+  const renderRow = ({kind, key, fluid}: Row) => {
+    const name = cssNameFor(kind, key)
+    const nowPx = now[name]
+    const nowCell = (
+      <span className="tp-now">{Number.isFinite(nowPx) ? Math.round(nowPx) : ''}</span>
+    )
+
+    if (fluid) {
+      const s = stopsOf(key)
+      const saved = savedStops(key)
+      const changedAt = (mode: string) =>
+        valueAt(s, SNAP_WIDTH[mode]) !== valueAt(saved, SNAP_WIDTH[mode])
+      const edited = MODES.some((m) => changedAt(m.key))
+      return (
+        <div key={key} className="tp-row">
+          <span className={edited ? 'tp-name tp-name--changed' : 'tp-name'} title={name}>
+            {shortName(key)}
+            {summary((mode) => String(valueAt(s, SNAP_WIDTH[mode])), changedAt)}
+          </span>
+          <Num
+            value={valueAt(s, snapW)}
+            inherit={!pinnedAt(key, snapW)}
+            inheritTitle={`Not set at ${snapW}px: follows the fluid scale. Type a value to set ${bpMeta.label}.`}
+            changed={changedAt(bp)}
+            onChange={(n) => setFluidAt(key, snapW, n)}
+          />
+          {nowCell}
+        </div>
+      )
+    }
+
+    const changedAt = (mode: string) =>
+      fixedEdits[kind][mode]?.[key] != null && fixedEdits[kind][mode][key] !== base(kind, mode, key)
+    const edited = MODES.some((m) => changedAt(m.key))
+    return (
+      <div key={key} className="tp-row">
+        <span className={edited ? 'tp-name tp-name--changed' : 'tp-name'} title={name}>
+          {nameOf(kind, key)}
+          {summary(
+            (mode) => (inherits(kind, mode, key) ? '=D' : String(eff(kind, mode, key) ?? '–')),
+            changedAt,
+          )}
+        </span>
+        <Num
+          value={eff(kind, bp, key)}
+          inherit={inherits(kind, bp, key)}
+          inheritTitle="Same as Desktop until you change it"
+          changed={changedAt(bp)}
+          onChange={(n) => setFixed(kind, bp, key, n)}
+        />
+        {nowCell}
+      </div>
+    )
+  }
+
+  return (
+    <>
+      {previewCss && <style id="dt-token-preview">{previewCss}</style>}
+
+      {show && (
+        <aside
+          className={minimized ? 'gt-panel tp-panel gt-panel--min' : 'gt-panel tp-panel'}
+          style={drag.style}
+        >
+          <header
+            className="gt-head"
+            onPointerDown={drag.onPointerDown}
+            onDoubleClick={drag.reset}
+            title="Drag to move · double-click to reset"
+          >
+            <strong>Tokens{editCount > 0 && <span className="gt-badge">{editCount}</span>}</strong>
+            <span className="tp-editing">
+              Editing <b>{bpMeta.label}</b>
+            </span>
+            <button
+              className="gt-min-btn"
+              onClick={onToggleMin}
+              title={minimized ? 'Open panel' : 'Minimise panel'}
+            >
+              {minimized ? '▢' : '—'}
+            </button>
+          </header>
+          {!minimized && (
+            <>
+              {error && <p className="gt-pad">{error}</p>}
+              {!data && !error && <p className="gt-pad gt-muted">Loading…</p>}
+
+              {data && range && (
+                <>
+                  {usedRows && (
+                    <section className="gt-pad tp-used">
+                      <strong>
+                        Used by <span className="gt-accent">{focus!.label}</span>
+                      </strong>
+                      {usedRows.length ? (
+                        <>
+                          <p className="gt-muted tp-note">
+                            Changing a token changes it everywhere it&apos;s used, not just here.
+                          </p>
+                          <div className="tp-row tp-colhead">
+                            <span />
+                            <span className="on">{bpMeta.label}</span>
+                            <span>now</span>
+                          </div>
+                          <div className="tp-rows">{usedRows.map(renderRow)}</div>
+                        </>
+                      ) : (
+                        <p className="gt-muted tp-note">
+                          This element doesn&apos;t use any tokens directly.
+                        </p>
+                      )}
+                      <button
+                        className="gt-link gt-more"
+                        onClick={() => setShowAllTokens((v) => !v)}
+                      >
+                        {showAllTokens ? 'Hide other tokens' : 'Show all tokens'}
+                      </button>
+                    </section>
+                  )}
+
+                  {(!usedRows || showAllTokens) && (
+                    <>
+                      <section className="gt-pad">
+                        <p className="gt-muted tp-note">
+                          Values below are for <b>{bpMeta.label}</b> ({bpMeta.range}). Switch
+                          breakpoint in the bar at the top of the screen.
+                        </p>
+                        <input
+                          className="tp-search"
+                          placeholder="Search tokens (e.g. display, space-5, container)"
+                          value={query}
+                          onChange={(e) => setQuery(e.target.value)}
+                        />
+                        <div className="tp-legend gt-muted">
+                          ↑↓ nudge by 1, shift+↑↓ by 10. Right column = size on screen now.
+                        </div>
+                      </section>
+
+                      <div className="tp-groups">
+                        {groups.map((g) => {
+                          const hasFluid = g.rows.some((r) => r.fluid)
+                          return (
+                            <details key={g.id} open={!!query}>
+                              <summary>
+                                {g.label} <span className="gt-muted">{g.rows.length}</span>
+                                {hasFluid && <em className="tp-fluid">fluid</em>}
+                              </summary>
+
+                              {hasFluid && (
+                                <p className="gt-muted tp-note">
+                                  Fluid: each breakpoint&apos;s value is the size at its width
+                                  (Mobile 390, iPad 834, Laptop 1440, Desktop 1800, Wide 1920) and
+                                  it scales smoothly in between. Greyed = not set, follows the
+                                  scale.
+                                </p>
+                              )}
+                              <div className="tp-row tp-colhead">
+                                <span />
+                                <span className="on">{bpMeta.label}</span>
+                                <span>now</span>
+                              </div>
+
+                              <div className="tp-rows">{g.rows.map(renderRow)}</div>
+                            </details>
+                          )
+                        })}
+
+                        <details>
+                          <summary>Fluid range (untouched fluid tokens)</summary>
+                          <p className="gt-muted tp-note">
+                            Fluid tokens you haven&apos;t set per breakpoint scale between these two
+                            widths.
+                          </p>
+                          <div className="tp-range-row">
+                            <Num
+                              value={range.minViewport}
+                              changed={range.minViewport !== data.config.minViewport}
+                              onChange={(n) => setRange({...range, minViewport: n})}
+                            />
+                            <span>→</span>
+                            <Num
+                              value={range.maxViewport}
+                              changed={range.maxViewport !== data.config.maxViewport}
+                              onChange={(n) => setRange({...range, maxViewport: n})}
+                            />
+                            <span className="gt-muted">px</span>
+                          </div>
+                        </details>
+                      </div>
+                    </>
+                  )}
+
+                  <section className="gt-pad gt-changes">
+                    <strong>Token changes ({changeList.length})</strong>
+                    {changeList.length === 0 && <p className="gt-muted">Nothing yet.</p>}
+                    <ul className="tp-changes">
+                      {changeList.map((c) => (
+                        <li key={c.id}>
+                          <b>{c.token}</b>
+                          {c.mode ? (
+                            <button className="gt-link" onClick={() => goTo(c.mode!)}>
+                              {c.detail}
+                            </button>
+                          ) : (
+                            <span>{c.detail}</span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                </>
+              )}
+            </>
+          )}
+        </aside>
+      )}
+    </>
+  )
+}
+
+export const TOKEN_PANEL_CSS = `
+#dt-tweak .tp-fab { right: 108px; border-color: #ffffff40; }
+#dt-tweak .tp-panel { right: auto; left: 16px; width: 400px; }
+#dt-tweak .tp-editing b { color: #ee552b; }
+#dt-tweak .tp-range-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+#dt-tweak .tp-search { width: 100%; margin-top: 6px; background: #0d0d0d; color: #f5f5f5; border: 1px solid #ffffff26; border-radius: 6px; padding: 6px 8px; }
+#dt-tweak .tp-legend { margin-top: 6px; font-size: 11px; }
+#dt-tweak .tp-groups { padding: 0 12px; }
+#dt-tweak .tp-groups details { border-top: 1px solid #ffffff14; padding: 6px 0; }
+#dt-tweak .tp-groups summary { cursor: pointer; font-weight: 600; }
+#dt-tweak .tp-rows { display: grid; gap: 3px; margin-top: 4px; }
+#dt-tweak .tp-row { display: grid; grid-template-columns: 1fr 56px 32px; gap: 6px; align-items: center; }
+#dt-tweak .tp-note { margin: 4px 0; font-size: 11px; }
+#dt-tweak .tp-colhead { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: #6b6b6b; margin-top: 6px; }
+#dt-tweak .tp-colhead .on { color: #ee552b; text-align: right; }
+#dt-tweak .tp-colhead > span:last-child { text-align: right; }
+#dt-tweak .tp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: grid; }
+#dt-tweak .tp-name--changed { color: #ee552b; font-weight: 600; }
+#dt-tweak .tp-sub { display: flex; gap: 2px; margin-top: 1px; }
+#dt-tweak .tp-sub button { background: none; border: 0; padding: 0 3px; font-size: 10px; font-weight: 400; color: #6b6b6b; border-radius: 3px; font-variant-numeric: tabular-nums; }
+#dt-tweak .tp-sub button.on { color: #f5f5f5; background: #ffffff14; }
+#dt-tweak .tp-sub button.changed { color: #ee552b; }
+#dt-tweak .tp-fluid { font-style: normal; font-size: 10px; color: #93c5fd; margin-left: 4px; }
+#dt-tweak .tp-num { width: 56px; background: #0d0d0d; color: #f5f5f5; border: 1px solid #3b82f6; border-radius: 4px; padding: 3px 4px; text-align: right; font-variant-numeric: tabular-nums; }
+#dt-tweak .tp-range-row .tp-num { border-color: #ffffff1f; }
+#dt-tweak .tp-num--inherit { color: #6b6b6b; font-style: italic; border-color: #ffffff1f; }
+#dt-tweak .tp-num--changed { border-color: #ee552b; color: #ffb59f; font-style: normal; }
+#dt-tweak .tp-now { text-align: right; color: #9a9a9a; font-variant-numeric: tabular-nums; }
+#dt-tweak .tp-used { border-bottom: 1px solid #ffffff14; }
+#dt-tweak .tp-used .gt-accent { color: #ee552b; }
+#dt-tweak .tp-changes { display: grid; gap: 3px; margin: 6px 0; max-height: 140px; overflow: auto; }
+#dt-tweak .tp-changes li { display: grid; grid-template-columns: auto 1fr; gap: 6px; }
+#dt-tweak .tp-changes .gt-link { text-align: left; }
+`

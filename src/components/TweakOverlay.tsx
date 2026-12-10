@@ -1,0 +1,1751 @@
+'use client'
+
+/**
+ * Tweak overlay (prototype).
+ *
+ * Click any element on the page, swap its spacing / type / layout for an existing
+ * token, see the result live, then send the change list to an agent that edits the
+ * source. The overlay never touches code itself: it only sets inline styles in the
+ * browser and records what changed.
+ *
+ * Tokens are read from the :root CSS variables at runtime, so any project that
+ * ships tokens as CSS variables works without configuration.
+ */
+
+import {useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react'
+
+import TokenPanel, {DRAFT_KEY, TOKEN_PANEL_CSS, type TokenDraft} from './TokenPanel'
+import {usePathname} from 'next/navigation'
+
+import {
+  BreakpointBar,
+  MODES,
+  PreviewStage,
+  SNAP_WIDTH,
+  VIEWPORT_CSS,
+  ViewportProvider,
+  modeMeta,
+  useDraggablePanel,
+  useViewportState,
+} from './TweakViewport'
+import {breakpointGuide, config, describeWidth, hasPrefix, stripPrefix} from '../config'
+
+/** review password for sending from a staging site (same key as the Comment tool) */
+const PASS_KEY = 'dt-comment:pass'
+
+/** Computed style in the element's own window (it may live in the preview frame). */
+const csOf = (el: Element) => (el.ownerDocument.defaultView ?? window).getComputedStyle(el)
+
+type Token = {name: string; px: number}
+type TokenGroup = {label: string; tokens: Token[]}
+
+type Control =
+  | {
+      prop: string
+      label: string
+      kind: 'token'
+      groups: string[]
+      when?: (cs: CSSStyleDeclaration) => boolean
+    }
+  | {
+      prop: string
+      label: string
+      kind: 'enum'
+      values: string[]
+      when?: (cs: CSSStyleDeclaration) => boolean
+    }
+
+type Change = {
+  id: string
+  page: string
+  breakpoint: string
+  viewport: number
+  selector: string
+  blockType: string | null
+  blockKey: string | null
+  classes: string[]
+  text: string
+  property: string
+  from: {value: string; token: string | null}
+  to: {value: string; token: string | null}
+  /** breakpoint key (TweakViewport MODES): the change only applies in that range */
+  bp: string
+  /** CSS value applied, e.g. var(--space-5) or column */
+  css: string
+  /** 'one' = just this element (selector is a unique path); otherwise the class it applies to */
+  scope?: 'one' | 'class'
+  className?: string
+}
+
+/** Selector a change targets: the unique element path, or every element with the class. */
+const targetSelector = (el: Element, scope: string) =>
+  scope === 'one' ? selectorFor(el) : `.${CSS.escape(scope)}`
+
+const STORAGE_KEY = 'dt-tweak:changes'
+const NOTES_KEY = 'dt-tweak:notes'
+
+/** Free-form comment for the agent, optionally pinned to an element at a breakpoint. */
+type Note = {
+  id: string
+  page: string
+  text: string
+  bp: string
+  viewport: number
+  selector?: string
+  element?: string
+  blockType?: string | null
+}
+
+/** Scoped stylesheet: each change applies only inside its breakpoint's exact range. */
+function changesCss(changes: Change[], page: string) {
+  return changes
+    .filter((c) => c.page === page)
+    .map(
+      (c) =>
+        `@media ${MODES.find((m) => m.key === c.bp)?.exact ?? 'all'}{[data-gt~="${c.id}"]{${c.property}:${c.css} !important}}`,
+    )
+    .join('\n')
+}
+
+/** Tag matching elements with their change ids and (re)write the stylesheet in a document. */
+function applyChanges(doc: Document, changes: Change[], page: string) {
+  if (!doc.head || !doc.body) return
+  let tag = doc.getElementById('dt-tweak-changes')
+  if (!tag) {
+    tag = doc.createElement('style')
+    tag.id = 'dt-tweak-changes'
+    doc.head.appendChild(tag)
+  }
+  const css = changesCss(changes, page)
+  if (tag.textContent !== css) tag.textContent = css
+  const want = new Map<Element, string[]>()
+  for (const c of changes) {
+    if (c.page !== page) continue
+    let els: Element[] = []
+    try {
+      els =
+        c.scope === 'class'
+          ? Array.from(doc.querySelectorAll(c.selector))
+          : [doc.querySelector(c.selector)].filter((e): e is Element => !!e)
+    } catch {
+      /* stale selector */
+    }
+    for (const el of els) want.set(el, [...(want.get(el) ?? []), c.id])
+  }
+  doc.querySelectorAll('[data-gt]').forEach((el) => {
+    if (!want.has(el)) el.removeAttribute('data-gt')
+  })
+  want.forEach((ids, el) => {
+    const v = ids.join(' ')
+    if (el.getAttribute('data-gt') !== v) el.setAttribute('data-gt', v)
+  })
+}
+
+/* ---------- token discovery ---------- */
+
+const TOKEN_GROUPS: {key: string; label: string; match: (n: string) => boolean}[] = [
+  {key: 'space', label: 'Space', match: (n) => /^--space-/.test(n)},
+  {key: 'section', label: 'Section space', match: (n) => /^--section-space-/.test(n)},
+  {key: 'font-main', label: 'Type: main', match: (n) => /^--font-size-main-/.test(n)},
+  {
+    key: 'font-other',
+    label: 'Type: other',
+    match: (n) => /^--font-size-/.test(n) && !/^--font-size-main-/.test(n),
+  },
+  {key: 'container', label: 'Containers', match: (n) => /^--container-/.test(n)},
+]
+
+const isLayout = (cs: CSSStyleDeclaration) => /flex|grid/.test(cs.display)
+const isFlex = (cs: CSSStyleDeclaration) => /flex/.test(cs.display)
+
+const CONTROLS: Control[] = [
+  {prop: 'margin-top', label: 'Space above', kind: 'token', groups: ['space', 'section']},
+  {prop: 'margin-bottom', label: 'Space below', kind: 'token', groups: ['space', 'section']},
+  {prop: 'padding-top', label: 'Inner top', kind: 'token', groups: ['space', 'section']},
+  {prop: 'padding-bottom', label: 'Inner bottom', kind: 'token', groups: ['space', 'section']},
+  {prop: 'padding-left', label: 'Inner left', kind: 'token', groups: ['space', 'section']},
+  {prop: 'padding-right', label: 'Inner right', kind: 'token', groups: ['space', 'section']},
+  {prop: 'gap', label: 'Gap between', kind: 'token', groups: ['space', 'section'], when: isLayout},
+  {prop: 'font-size', label: 'Size', kind: 'token', groups: ['font-main', 'font-other']},
+  {
+    prop: 'line-height',
+    label: 'Line height',
+    kind: 'enum',
+    values: [
+      '0.9',
+      '0.95',
+      '1',
+      '1.05',
+      '1.1',
+      '1.15',
+      '1.2',
+      '1.25',
+      '1.3',
+      '1.35',
+      '1.4',
+      '1.5',
+      '1.6',
+      '1.75',
+    ],
+  },
+  {prop: 'max-width', label: 'Max width', kind: 'token', groups: ['container']},
+  {
+    // Line length in ch (ui/measure.ts, Heading): only on elements that have one
+    prop: '--measure',
+    label: 'Measure (ch)',
+    kind: 'enum',
+    values: Array.from({length: 45}, (_, i) => `${8 + i * 0.5}ch`),
+    when: (cs) => Boolean(cs.getPropertyValue('--measure').trim()),
+  },
+  {
+    prop: 'display',
+    label: 'Display',
+    kind: 'enum',
+    values: ['block', 'flex', 'grid', 'inline-flex'],
+  },
+  {
+    prop: 'flex-direction',
+    label: 'Direction',
+    kind: 'enum',
+    values: ['row', 'column', 'row-reverse', 'column-reverse'],
+    when: isFlex,
+  },
+  {
+    prop: 'align-items',
+    label: 'Align',
+    kind: 'enum',
+    values: ['stretch', 'flex-start', 'center', 'flex-end', 'baseline'],
+    when: isLayout,
+  },
+  {
+    prop: 'justify-content',
+    label: 'Justify',
+    kind: 'enum',
+    values: ['flex-start', 'center', 'flex-end', 'space-between'],
+    when: isLayout,
+  },
+]
+
+function readRootVarNames(doc: Document): string[] {
+  const names = new Set<string>()
+  const visit = (rules: CSSRuleList) => {
+    for (const rule of Array.from(rules)) {
+      const sr = rule as CSSStyleRule
+      if (typeof sr.selectorText === 'string' && /(^|,)\s*:root\s*(,|$)/.test(sr.selectorText)) {
+        for (const p of Array.from(sr.style)) if (p.startsWith('--')) names.add(p)
+      } else if ('cssRules' in rule) {
+        visit((rule as CSSGroupingRule).cssRules)
+      }
+    }
+  }
+  for (const sheet of Array.from(doc.styleSheets)) {
+    try {
+      visit(sheet.cssRules)
+    } catch {
+      /* cross-origin sheet */
+    }
+  }
+  return Array.from(names)
+}
+
+/** Resolve every token to px at the current viewport (tokens are fluid + per-breakpoint). */
+function resolveTokens(doc: Document): Record<string, TokenGroup> {
+  const names = readRootVarNames(doc)
+  const probe = doc.createElement('div')
+  probe.style.cssText =
+    'position:absolute;visibility:hidden;pointer-events:none;max-width:none;min-width:0;left:-9999px;top:0'
+  doc.body.appendChild(probe)
+  const out: Record<string, TokenGroup> = {}
+  for (const g of TOKEN_GROUPS) out[g.key] = {label: g.label, tokens: []}
+  for (const name of names) {
+    const group = TOKEN_GROUPS.find((g) => g.match(name))
+    if (!group) continue
+    probe.style.width = `var(${name})`
+    const px = parseFloat(csOf(probe).width)
+    if (Number.isFinite(px)) out[group.key].tokens.push({name, px})
+  }
+  probe.remove()
+  for (const g of Object.values(out))
+    g.tokens.sort((a, b) => a.px - b.px || a.name.localeCompare(b.name))
+  return out
+}
+
+/* ---------- element helpers ---------- */
+
+
+function selectorFor(el: Element): string {
+  const parts: string[] = []
+  let node: Element | null = el
+  while (node && node !== el.ownerDocument.body && parts.length < 6) {
+    if (node.id) {
+      parts.unshift(`#${CSS.escape(node.id)}`)
+      break
+    }
+    const cls = Array.from(node.classList).find((c) => hasPrefix(c))
+    let part = node.tagName.toLowerCase() + (cls ? `.${CSS.escape(cls)}` : '')
+    const parent: Element | null = node.parentElement
+    if (parent) {
+      const same = Array.from(parent.children).filter((c) => c.tagName === node!.tagName)
+      if (same.length > 1) part += `:nth-of-type(${same.indexOf(node) + 1})`
+    }
+    parts.unshift(part)
+    node = parent
+  }
+  return parts.join(' > ')
+}
+
+function blockInfo(el: Element) {
+  const wrap = el.closest<HTMLElement>('[data-block]')
+  const key = wrap?.getAttribute('data-sanity')?.match(/_key=="([^"]+)"/)?.[1] ?? null
+  return {blockType: wrap?.dataset.block ?? null, blockKey: key}
+}
+
+function matchToken(px: number, groups: string[], tokens: Record<string, TokenGroup>) {
+  for (const g of groups) {
+    const hit = tokens[g]?.tokens.find((t) => Math.abs(t.px - px) < 0.6)
+    if (hit) return hit.name
+  }
+  return null
+}
+
+/** Strip runtime-only fields before sending. */
+const serialise = (changes: Change[]) => changes
+
+const fmt = (px: number) => `${Math.round(px * 10) / 10}px`
+
+/* ---------- spacing visualisation ---------- */
+
+type Band = {
+  x: number
+  y: number
+  w: number
+  h: number
+  kind: 'margin' | 'padding' | 'gap'
+  px: number
+}
+
+/** Margin, padding and gap areas of an element, in viewport coords (like Figma redlines). */
+function spacingBands(el: HTMLElement): Band[] {
+  const r = el.getBoundingClientRect()
+  const cs = csOf(el)
+  const n = (p: string) => parseFloat(cs.getPropertyValue(p)) || 0
+  const bands: Band[] = []
+  const add = (b: Band) => b.w > 0.5 && b.h > 0.5 && bands.push(b)
+  const mt = n('margin-top'),
+    mb = n('margin-bottom'),
+    pt = n('padding-top'),
+    pb = n('padding-bottom'),
+    pl = n('padding-left'),
+    pr = n('padding-right')
+  add({x: r.left, y: r.top - mt, w: r.width, h: mt, kind: 'margin', px: mt})
+  add({x: r.left, y: r.bottom, w: r.width, h: mb, kind: 'margin', px: mb})
+  add({x: r.left, y: r.top, w: r.width, h: pt, kind: 'padding', px: pt})
+  add({x: r.left, y: r.bottom - pb, w: r.width, h: pb, kind: 'padding', px: pb})
+  add({x: r.left, y: r.top + pt, w: pl, h: r.height - pt - pb, kind: 'padding', px: pl})
+  add({x: r.right - pr, y: r.top + pt, w: pr, h: r.height - pt - pb, kind: 'padding', px: pr})
+  if (/flex|grid/.test(cs.display)) {
+    const kids = Array.from(el.children)
+      .map((k) => k.getBoundingClientRect())
+      .filter((k) => k.width > 0 || k.height > 0)
+    const column = /flex/.test(cs.display) ? cs.flexDirection.startsWith('column') : true
+    for (let i = 0; i < kids.length - 1; i++) {
+      const a = kids[i],
+        b = kids[i + 1]
+      if (column && b.top - a.bottom > 0.5)
+        add({
+          x: r.left,
+          y: a.bottom,
+          w: r.width,
+          h: b.top - a.bottom,
+          kind: 'gap',
+          px: b.top - a.bottom,
+        })
+      if (!column && b.left - a.right > 0.5)
+        add({
+          x: a.right,
+          y: r.top,
+          w: b.left - a.right,
+          h: r.height,
+          kind: 'gap',
+          px: b.left - a.right,
+        })
+    }
+  }
+  return bands
+}
+
+const SPACING_PROPS = [
+  'margin-top',
+  'margin-bottom',
+  'padding-top',
+  'padding-bottom',
+  'padding-left',
+  'padding-right',
+  'gap',
+]
+
+type Nearby = {
+  el: HTMLElement
+  depth: number
+  prop: string
+  px: number
+  token: string | null
+  label: string
+}
+
+/** Every non-zero spacing value on the element and its wrappers, up to the block boundary. */
+function nearbySpacing(el: HTMLElement, tokens: Record<string, TokenGroup>): Nearby[] {
+  const out: Nearby[] = []
+  let node: HTMLElement | null = el
+  let depth = 0
+  while (node && node !== el.ownerDocument.body && depth < 6) {
+    const cs = csOf(node)
+    const label =
+      Array.from(node.classList).find((c) => hasPrefix(c) && c.includes('__')) ??
+      Array.from(node.classList).find((c) => hasPrefix(c)) ??
+      node.tagName.toLowerCase()
+    for (const prop of SPACING_PROPS) {
+      if (prop === 'gap' && !/flex|grid/.test(cs.display)) continue
+      const px = parseFloat(cs.getPropertyValue(prop))
+      if (px > 0.5)
+        out.push({
+          el: node,
+          depth,
+          prop,
+          px,
+          token: matchToken(px, ['space', 'section'], tokens),
+          label,
+        })
+    }
+    if (node.hasAttribute('data-block')) break
+    node = node.parentElement
+    depth++
+  }
+  return out
+}
+
+const BAND_COLOR = {margin: '#f59e0b', padding: '#22c55e', gap: '#d946ef'}
+
+/* ---------- prompt ---------- */
+
+function buildPrompt(changes: Change[], tokens: TokenDraft | null, notes: Note[] = []) {
+  const parts = [
+    `Apply these design changes to the codebase. They were made visually in the tweak tools and are exact: use the values and tokens given, do not pick different ones. Work on a new branch.`,
+  ]
+  if (tokens) {
+    parts.push(`## Token changes (${tokens.count})
+
+${tokens.lines.map((l) => `- ${l}`).join('\n')}
+
+How to apply:
+- Fluid tokens: "stops" are exact (width px → value px); replace any min/max for that token. If "range" is given, it is the new fluid viewport range.
+- Fixed tokens: "fixed" values are per breakpoint mode → token key.
+${config().agentNotes.tokens ?? '- Update the token source files, rebuild the token CSS and check it changed as expected.'}
+- List the changed tokens in your summary so the designer can update the design file to match.
+
+\`\`\`json
+${JSON.stringify(tokens.payload, null, 2)}
+\`\`\``)
+  }
+  if (changes.length) {
+    parts.push(`## Element changes (${changes.length})
+
+For each change:
+- Find the CSS that styles this element (start from its classes; the block type tells you which component renders it).
+- Set the property to the change's "css" value (var(<token>) for spacing/type tokens; a plain ratio for line-height) in that rule, only at the change's breakpoint: ${breakpointGuide()}.
+- "scope": "class" means the designer chose every element with that class (see "className"): change that class's rule so all of them update.
+- "scope": "one" (or missing) means only this element: if its class is shared, add a modifier class for this instance instead and say so.
+${config().agentNotes.elements ? config().agentNotes.elements + '\n' : ''}- Do not add inline styles. Summarise what you changed per change id.
+
+\`\`\`json
+${JSON.stringify(serialise(changes), null, 2)}
+\`\`\``)
+  }
+  if (notes.length) {
+    parts.push(`## Comments (${notes.length})
+
+Free-form requests from the designer. Apply what's clear; if a comment is ambiguous, ask instead of guessing. Element comments include a selector and the breakpoint they were made at.
+
+${notes
+  .map((n) => {
+    const where = [
+      n.page,
+      modeMeta(n.bp)?.label,
+      n.element ? `on .${n.element}${n.blockType ? ` (${n.blockType})` : ''}` : 'page',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    return `- [${where}] ${n.text}${n.selector ? `\n  selector: \`${n.selector}\`` : ''}`
+  })
+  .join('\n')}`)
+  }
+  return parts.join('\n\n') + '\n'
+}
+
+/* ---------- component ---------- */
+
+const noopSubscribe = () => () => {}
+
+/** Don't render inside iframes (the Tokens panel's breakpoint preview, Sanity Presentation). */
+export default function TweakOverlayGate() {
+  const inFrame = useSyncExternalStore(
+    noopSubscribe,
+    () => window.self !== window.top,
+    () => false,
+  )
+  return inFrame ? null : <TweakOverlay />
+}
+
+function TweakOverlay() {
+  // one tool: opens the bar + both panels; each panel can be minimised
+  const [open, setOpen] = useState(false)
+
+  // lets other dev tools (Comments) hide their button while Tweak is open
+  useEffect(() => {
+    document.documentElement.classList.toggle('dt-tweak-open', open)
+    return () => document.documentElement.classList.remove('dt-tweak-open')
+  }, [open])
+
+  // only one dev tool open at a time (Tweak / Comments)
+  useEffect(() => {
+    const onOther = (e: Event) => {
+      if ((e as CustomEvent<string>).detail !== 'tweak') setOpen(false)
+    }
+    window.addEventListener('dt-devtool-open', onOther)
+    return () => window.removeEventListener('dt-devtool-open', onOther)
+  }, [])
+  const openTool = () => {
+    window.dispatchEvent(new CustomEvent('dt-devtool-open', {detail: 'tweak'}))
+    setOpen(true)
+  }
+  const [elMin, setElMin] = useState(false)
+  const [tokMin, setTokMin] = useState(false)
+  // picking elements on the page only while the Elements panel is open
+  const active = open && !elMin
+  const vp = useViewportState(open)
+  const [hoverRect, setHoverRect] = useState<DOMRect | null>(null)
+  const [rawSelected, setSelected] = useState<HTMLElement | null>(null)
+  // a selection only counts in the page being viewed (window or preview frame)
+  const inView = (el: Element) =>
+    vp.frameW == null ? el.ownerDocument === document : el.ownerDocument !== document
+  const selected =
+    rawSelected && rawSelected.isConnected && inView(rawSelected) ? rawSelected : null
+  const [selRect, setSelRect] = useState<DOMRect | null>(null)
+  const [bands, setBands] = useState<Band[]>([])
+  const [tokens, setTokens] = useState<Record<string, TokenGroup>>({})
+  const [changes, setChanges] = useState<Change[]>([])
+  const [restored, setRestored] = useState(false)
+  const [showAllFor, setShowAllFor] = useState<HTMLElement | null>(null)
+  const [notes, setNotes] = useState<Note[]>([])
+  const [noteText, setNoteText] = useState('')
+  // the comment is tagged to the selected element unless the user unpins it
+  const [untaggedFor, setUntaggedFor] = useState<HTMLElement | null>(null)
+  const [pins, setPins] = useState<{id: string; n: number; x: number; y: number; here: boolean}[]>(
+    [],
+  )
+  const [openNote, setOpenNote] = useState<string | null>(null)
+  // 'one' or a class name; resets to 'one' when the selection changes
+  const [scopeState, setScopeState] = useState<{el: HTMLElement | null; scope: string}>({
+    el: null,
+    scope: 'one',
+  })
+  const [matchRects, setMatchRects] = useState<DOMRect[]>([])
+  const scope = scopeState.el === selected ? scopeState.scope : 'one'
+  const setScope = (v: string) => setScopeState({el: selected, scope: v})
+  const [showLayers, setShowLayers] = useState(false)
+  // token edits live in the Tokens panel; it reports them here so both go out together
+  const [tokenDraft, setTokenDraft] = useState<TokenDraft | null>(null)
+  const [tokensKey, setTokensKey] = useState(0)
+  const pathname = usePathname()
+  const [tick, setTick] = useState(0) // re-read computed styles after edits
+  const [status, setStatus] = useState<string | null>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const drag = useDraggablePanel()
+
+  const insideOverlay = (t: EventTarget | null) =>
+    !!(t instanceof Node && rootRef.current?.contains(t))
+
+  // crosshair cursor over the page while tweaking
+  useEffect(() => {
+    document.documentElement.classList.toggle('dt-tweaking', active)
+    const fd = vp.frameW != null ? vp.frameRef.current?.contentDocument : null
+    if (fd?.head && active && !fd.getElementById('dt-tweak-cursor')) {
+      const st = fd.createElement('style')
+      st.id = 'dt-tweak-cursor'
+      st.textContent = '*{cursor:crosshair!important}'
+      fd.head.appendChild(st)
+    }
+    if (fd && !active) fd.getElementById('dt-tweak-cursor')?.remove()
+    return () => document.documentElement.classList.remove('dt-tweaking')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, vp.frameW != null, vp.frameLoads])
+
+  // token discovery (and re-resolve on resize: tokens are fluid)
+  useEffect(() => {
+    if (!active) return
+    const id = requestAnimationFrame(() => {
+      const doc = vp.viewDoc()
+      if (!doc?.body) return
+      setTokens(resolveTokens(doc))
+      setTick((n) => n + 1)
+    })
+    return () => cancelAnimationFrame(id)
+  }, [active, vp])
+
+  // hover + click-to-select (capture phase so links/buttons don't fire)
+  useEffect(() => {
+    if (!active) return
+    const onMove = (e: MouseEvent) => {
+      if (insideOverlay(e.target)) return
+      const el = e.target as HTMLElement
+      if (!el.getBoundingClientRect) return
+      setHoverRect(vp.toViewport(el.getBoundingClientRect(), el))
+    }
+    const onClick = (e: MouseEvent) => {
+      if (insideOverlay(e.target)) return
+      e.preventDefault()
+      e.stopPropagation()
+      setSelected(e.target as HTMLElement)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelected(null)
+    }
+    const frameDoc = vp.frameW != null ? vp.frameRef.current?.contentDocument : null
+    const docs = frameDoc ? [document, frameDoc] : [document]
+    for (const d of docs) {
+      d.addEventListener('mousemove', onMove, true)
+      d.addEventListener('click', onClick, true)
+      d.addEventListener('keydown', onKey)
+    }
+    return () => {
+      for (const d of docs) {
+        d.removeEventListener('mousemove', onMove, true)
+        d.removeEventListener('click', onClick, true)
+        d.removeEventListener('keydown', onKey)
+      }
+      setHoverRect(null)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, vp.frameW != null, vp.frameLoads])
+
+  // keep the selection outline glued to the element while scrolling
+  useEffect(() => {
+    if (!selected) return
+    let raf = 0
+    const loop = () => {
+      const alive = selected.isConnected
+      setSelRect(alive ? vp.toViewport(selected.getBoundingClientRect(), selected) : null)
+      setMatchRects(
+        alive && scope !== 'one'
+          ? Array.from(selected.ownerDocument.querySelectorAll(`.${CSS.escape(scope)}`))
+              .filter((m) => m !== selected)
+              .slice(0, 80)
+              .map((m) => vp.toViewport(m.getBoundingClientRect(), m))
+          : [],
+      )
+      setBands(
+        alive
+          ? spacingBands(selected).map((b) => {
+              const r = vp.toViewport({left: b.x, top: b.y, width: b.w, height: b.h}, selected)
+              return {...b, x: r.left, y: r.top, w: r.width, h: r.height}
+            })
+          : [],
+      )
+      raf = requestAnimationFrame(loop)
+    }
+    loop()
+    return () => cancelAnimationFrame(raf)
+  }, [selected, vp, scope])
+
+  // Switching breakpoint can swap the page being viewed (window ↔ preview frame).
+  // Remember what's selected and how far down the page is, then carry both across.
+  const selSelector = useRef<string | null>(null)
+  const scrollRatio = useRef(0)
+  useEffect(() => {
+    if (rawSelected?.isConnected) selSelector.current = selectorFor(rawSelected)
+  }, [rawSelected])
+  useEffect(() => {
+    if (!open) return
+    const doc = vp.viewDoc()
+    const win = doc?.defaultView
+    if (!doc || !win) return
+    const onScroll = () => {
+      const max = doc.documentElement.scrollHeight - win.innerHeight
+      scrollRatio.current = max > 0 ? win.scrollY / max : 0
+    }
+    win.addEventListener('scroll', onScroll, {passive: true})
+    return () => win.removeEventListener('scroll', onScroll)
+  }, [open, vp])
+  useEffect(() => {
+    if (!open) return
+    // wait a beat so the frame's page has laid out
+    const t = setTimeout(() => {
+      const doc = vp.viewDoc()
+      const win = doc?.defaultView
+      if (!doc?.body || !win) return
+      let el: HTMLElement | null = null
+      try {
+        el = selSelector.current ? doc.querySelector<HTMLElement>(selSelector.current) : null
+      } catch {
+        el = null
+      }
+      if (el && el !== rawSelected) {
+        setScopeState((prev) => ({el, scope: prev.el === rawSelected ? prev.scope : 'one'}))
+        setSelected(el)
+        el.scrollIntoView({block: 'center', behavior: 'instant' as ScrollBehavior})
+      } else if (!el) {
+        const max = doc.documentElement.scrollHeight - win.innerHeight
+        win.scrollTo({top: scrollRatio.current * max, behavior: 'instant' as ScrollBehavior})
+      }
+    }, 120)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, vp.frameW != null, vp.frameLoads])
+
+  // numbered pins on commented elements
+  useEffect(() => {
+    if (!open) return
+    let raf = 0
+    let last = ''
+    const loop = () => {
+      const doc = vp.viewDoc()
+      const out: {id: string; n: number; x: number; y: number; here: boolean}[] = []
+      notes.forEach((nt, i) => {
+        if (!doc || nt.page !== pathname || !nt.selector) return
+        let el: Element | null = null
+        try {
+          el = doc.querySelector(nt.selector)
+        } catch {
+          el = null
+        }
+        if (!el) return
+        const r = vp.toViewport(el.getBoundingClientRect(), el)
+        out.push({id: nt.id, n: i + 1, x: r.left, y: r.top, here: nt.bp === vp.bp})
+      })
+      const key = JSON.stringify(out)
+      if (key !== last) {
+        last = key
+        setPins(out)
+      }
+      raf = requestAnimationFrame(loop)
+    }
+    loop()
+    return () => cancelAnimationFrame(raf)
+  }, [open, notes, pathname, vp])
+
+  /** Select a comment's element (and switch to its breakpoint if needed). */
+  const revealNote = (nt: Note) => {
+    setOpenNote(nt.id)
+    if (nt.bp !== vp.bp) {
+      vp.setFrameW(nt.bp === vp.screenMode ? null : SNAP_WIDTH[nt.bp])
+      return
+    }
+    if (!nt.selector) return
+    const el = vp.viewDoc()?.querySelector<HTMLElement>(nt.selector)
+    if (el) {
+      setElMin(false)
+      setSelected(el)
+    }
+  }
+
+  // restore changes saved in this browser (survive reloads until applied to code)
+  useEffect(() => {
+    const t = setTimeout(() => {
+      try {
+        setChanges(JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'))
+        setNotes(JSON.parse(localStorage.getItem(NOTES_KEY) || '[]'))
+      } catch {
+        /* ignore bad storage */
+      }
+      setRestored(true)
+    }, 0)
+    return () => clearTimeout(t)
+  }, [])
+  useEffect(() => {
+    if (restored) localStorage.setItem(STORAGE_KEY, JSON.stringify(changes))
+    if (restored) localStorage.setItem(NOTES_KEY, JSON.stringify(notes))
+  }, [changes, notes, restored])
+
+  // apply changes as breakpoint-scoped CSS, in the window and the preview frame;
+  // re-tag elements whenever the DOM changes (client navigation, React re-renders)
+  useEffect(() => {
+    const frameDoc = vp.frameW != null ? vp.frameRef.current?.contentDocument : null
+    const docs = frameDoc ? [document, frameDoc] : [document]
+    let raf = 0
+    const run = () => {
+      raf = 0
+      for (const d of docs) applyChanges(d, changes, pathname)
+    }
+    run()
+    const observers = docs.map((d) => {
+      const o = new MutationObserver(() => {
+        if (!raf) raf = requestAnimationFrame(run)
+      })
+      if (d.body) o.observe(d.body, {childList: true, subtree: true})
+      return o
+    })
+    return () => {
+      observers.forEach((o) => o.disconnect())
+      cancelAnimationFrame(raf)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [changes, pathname, vp.frameW != null, vp.frameLoads])
+
+  const changeFor = (el: Element, prop: string, bp: string) => {
+    const sel = targetSelector(el, scope)
+    return changes.find(
+      (ch) => ch.page === pathname && ch.selector === sel && ch.property === prop && ch.bp === bp,
+    )
+  }
+
+  const rows = useMemo(() => {
+    if (!selected) return []
+    const cs = csOf(selected)
+    return CONTROLS.filter((c) => !c.when || c.when(cs)).map((c) => {
+      const value = cs.getPropertyValue(c.prop).trim()
+      const px = parseFloat(value)
+      const token =
+        c.kind === 'token' && Number.isFinite(px) ? matchToken(px, c.groups, tokens) : null
+      const pending = changeFor(selected, c.prop, vp.bp)
+      return {c, value, px, token, pending}
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, tokens, changes, tick, vp.bp])
+
+  const nearby = useMemo(
+    () => (selected ? nearbySpacing(selected, tokens) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selected, tokens, changes, tick],
+  )
+
+  const apply = useCallback(
+    (prop: string, next: string, isToken: boolean, from: {value: string; token: string | null}) => {
+      if (!selected) return
+      const existing = changeFor(selected, prop, vp.bp)
+      const toPx = isToken
+        ? Object.values(tokens)
+            .flatMap((g) => g.tokens)
+            .find((t) => t.name === next)?.px
+        : undefined
+      const w = vp.viewW
+      const change: Change = {
+        id: existing?.id ?? `t${Date.now().toString(36)}`,
+        page: pathname,
+        bp: vp.bp,
+        breakpoint: describeWidth(w),
+        viewport: w,
+        selector: targetSelector(selected, scope),
+        scope: scope === 'one' ? 'one' : 'class',
+        className: scope === 'one' ? undefined : scope,
+        ...blockInfo(selected),
+        classes: Array.from(selected.classList),
+        text: (selected.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 60),
+        property: prop,
+        from: existing ? existing.from : from,
+        to: {value: isToken ? (toPx != null ? fmt(toPx) : '') : next, token: isToken ? next : null},
+        css: isToken ? `var(${next})` : next,
+      }
+      setChanges((list) =>
+        existing ? list.map((ch) => (ch.id === existing.id ? change : ch)) : [...list, change],
+      )
+      // re-read computed styles once the scoped stylesheet has applied
+      requestAnimationFrame(() => setTick((n) => n + 1))
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selected, changes, tokens, vp.viewW, vp.bp, pathname, scope],
+  )
+
+  /** Changes made on just this element (any breakpoint) that could move to its whole class. */
+  const ownChanges = selected
+    ? changes.filter(
+        (c) => c.page === pathname && c.scope !== 'class' && c.selector === selectorFor(selected),
+      )
+    : []
+
+  /** Move "only this one" changes to every element with the class (replacing class-wide duplicates). */
+  const promoteToClass = (cls: string, only: Change[] = ownChanges) => {
+    if (!only.length) return
+    const ids = new Set(only.map((c) => c.id))
+    const sel = `.${CSS.escape(cls)}`
+    setChanges((list) => {
+      const moved = list
+        .filter((c) => ids.has(c.id))
+        .map((c) => ({...c, selector: sel, scope: 'class' as const, className: cls}))
+      const clash = (c: Change) =>
+        moved.some((m) => m.selector === c.selector && m.property === c.property && m.bp === c.bp)
+      return [...list.filter((c) => !ids.has(c.id) && !clash(c)), ...moved]
+    })
+    requestAnimationFrame(() => setTick((n) => n + 1))
+  }
+
+  /** The class a single-element change could be widened to, and how many elements share it. */
+  const widenTarget = (ch: Change) => {
+    if (ch.scope === 'class' || ch.page !== pathname) return null
+    const cls = ch.classes.find((c) => hasPrefix(c))
+    if (!cls) return null
+    let count = 0
+    try {
+      count = vp.viewDoc()?.querySelectorAll(`.${CSS.escape(cls)}`).length ?? 0
+    } catch {
+      /* ignore */
+    }
+    return count > 1 ? {cls, count} : null
+  }
+
+  const undo = (ch: Change) => {
+    setChanges((list) => list.filter((c) => c.id !== ch.id))
+    requestAnimationFrame(() => setTick((n) => n + 1))
+  }
+
+  /** Jump to a change: switch to its breakpoint, or select its element if already there. */
+  const reveal = (ch: Change) => {
+    if (ch.bp !== vp.bp) return vp.setFrameW(ch.bp === vp.screenMode ? null : SNAP_WIDTH[ch.bp])
+    const el = vp.viewDoc()?.querySelector<HTMLElement>(ch.selector)
+    if (el) setSelected(el)
+  }
+
+  const total = changes.length + (tokenDraft?.count ?? 0) + notes.length
+
+  const noteTarget = selected && untaggedFor !== selected ? selected : null
+  const addNote = () => {
+    const text = noteText.trim()
+    if (!text) return
+    const target = noteTarget
+    const label = target ? layerLabel(target) : null
+    setNotes((list) => [
+      ...list,
+      {
+        id: `n${Date.now().toString(36)}`,
+        page: pathname,
+        text,
+        bp: vp.bp,
+        viewport: vp.viewW,
+        selector: target ? selectorFor(target) : undefined,
+        element: label ? label.name || label.tag : undefined,
+        blockType: target ? blockInfo(target).blockType : undefined,
+      },
+    ])
+    setNoteText('')
+  }
+
+  // share the selection with the Tokens panel: the element + the wrapper its spacing comes from
+  const tokenFocus = useMemo(() => {
+    if (!selected) return null
+    const src = nearby.some((n) => n.depth === 0) ? undefined : nearby.find((n) => n.depth > 0)?.el
+    const label = layerLabel(selected)
+    return {label: label.name || label.tag, els: src ? [selected, src] : [selected]}
+  }, [selected, nearby])
+
+  // Same method as the Comment tool: everything goes to the repo inbox (/api/comments), and sent
+  // changes clear so they can't be sent twice. The last batch is kept for Undo.
+  const [lastSent, setLastSent] = useState<{
+    changes: Change[]
+    notes: Note[]
+    tokens: string | null
+  } | null>(null)
+  const markSent = (msg: string) => {
+    setLastSent({changes, notes, tokens: localStorage.getItem(DRAFT_KEY)})
+    setChanges([])
+    setNotes([])
+    localStorage.removeItem(DRAFT_KEY)
+    setTokenDraft(null)
+    setTokensKey((k) => k + 1)
+    setStatus(msg)
+  }
+  const undoSent = () => {
+    if (!lastSent) return
+    setChanges((list) => [...lastSent.changes, ...list])
+    setNotes((list) => [...lastSent.notes, ...list])
+    if (lastSent.tokens) {
+      localStorage.setItem(DRAFT_KEY, lastSent.tokens)
+      setTokensKey((k) => k + 1) // remount the Tokens panel so it reloads the draft
+    }
+    setLastSent(null)
+    setStatus(null)
+  }
+
+  const copyPrompt = async () => {
+    await navigator.clipboard.writeText(buildPrompt(changes, tokenDraft, notes))
+    markSent('Prompt copied and cleared. Paste it into your agent.')
+  }
+
+  const [sending, setSending] = useState(false)
+  const send = async (retry = false): Promise<void> => {
+    setSending(true)
+    try {
+      const res = await fetch(config().endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-comments-passcode': localStorage.getItem(PASS_KEY) ?? '',
+        },
+        body: JSON.stringify({
+          from: 'tweak',
+          count: total,
+          notes,
+          site: window.location.origin,
+          prompt: buildPrompt(changes, tokenDraft, notes),
+          data: {changes: serialise(changes), tokens: tokenDraft?.payload ?? null},
+        }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (res.status === 401 && !retry) {
+        const pass = window.prompt(
+          localStorage.getItem(PASS_KEY) ? 'Wrong password. Review password:' : 'Review password:',
+        )
+        if (pass === null) return
+        localStorage.setItem(PASS_KEY, pass)
+        return send(true)
+      }
+      if (!res.ok) throw new Error(json.error ?? res.statusText)
+      markSent(
+        json.mode === 'github'
+          ? `Sent to the repo (branch "${json.branch}"). The developer will pick it up.`
+          : `Sent: saved ${json.file}. Tell your agent "do the comments".`,
+      )
+    } catch (e) {
+      setStatus(`Send failed: ${(e as Error).message}. Use Copy prompt instead.`)
+    } finally {
+      setSending(false)
+    }
+  }
+
+  /** Drop every pending change: element tweaks and token edits. */
+  const clearAll = () => {
+    if (!confirm('Remove all pending changes (tokens and elements)?')) return
+    setChanges([])
+    setNotes([])
+    localStorage.removeItem(DRAFT_KEY)
+    setTokenDraft(null)
+    setTokensKey((k) => k + 1) // remount the Tokens panel with no draft
+    setStatus(null)
+  }
+
+  /** Same controls at the bottom of both panels: one way changes leave the browser. */
+  const outbox = (
+    <div className="vp-actions">
+      <span
+        className="vp-count"
+        title="Previews only, kept in this browser until sent to the agent"
+      >
+        {total ? (
+          <>
+            <b>{total}</b> unsent · {tokenDraft?.count ?? 0} token, {changes.length} element,{' '}
+            {notes.length} comment
+          </>
+        ) : (
+          'No changes'
+        )}
+      </span>
+      <button disabled={!total} onClick={copyPrompt}>
+        Copy prompt
+      </button>
+      <button disabled={!total} onClick={clearAll}>
+        Clear all
+      </button>
+      <button className="gt-primary" disabled={!total || sending} onClick={() => send()}>
+        {sending ? 'Sending…' : 'Send all to repo'}
+      </button>
+      <button
+        className="vp-close"
+        onClick={() => (setOpen(false), setSelected(null))}
+        title="Close (changes stay)"
+      >
+        ✕
+      </button>
+      {status && (
+        <div className="vp-status">
+          {status}{' '}
+          {lastSent && (
+            <button className="gt-link" onClick={undoSent}>
+              Undo
+            </button>
+          )}{' '}
+          <button className="gt-link" onClick={() => (setStatus(null), setLastSent(null))}>
+            ok
+          </button>
+        </div>
+      )}
+    </div>
+  )
+
+  const short = (name: string) =>
+    name
+      .replace(/^--/, '')
+      .replace(/^font-size-/, '')
+      .replace(/^container-/, '')
+
+  const renderControl = ({c, value, px, token, pending}: (typeof rows)[number]) => (
+    <label key={c.prop} className={pending ? 'gt-ctl gt-ctl--changed' : 'gt-ctl'}>
+      <span>{c.label}</span>
+      {c.prop === 'flex-direction' ? (
+        <span className="gt-toggle">
+          {['row', 'column'].map((v) => (
+            <button
+              key={v}
+              className={value.startsWith(v) ? 'on' : ''}
+              onClick={(e) => (e.preventDefault(), apply(c.prop, v, false, {value, token: null}))}
+            >
+              {v === 'row' ? '→ Row' : '↓ Column'}
+            </button>
+          ))}
+        </span>
+      ) : c.prop === 'line-height' && c.kind === 'enum' ? (
+        (() => {
+          // computed line-height is px: show it as a ratio of the font size, like the CSS
+          const fs = selected ? parseFloat(csOf(selected).fontSize) : NaN
+          const now =
+            value === 'normal' || !Number.isFinite(px) || !fs
+              ? 'normal'
+              : String(Math.round((px / fs) * 100) / 100)
+          const cur = pending?.to.value ?? now
+          return (
+            <select
+              value={cur}
+              onChange={(e) => apply(c.prop, e.target.value, false, {value: now, token: null})}
+            >
+              {!c.values.includes(cur) && <option value={cur}>{cur}</option>}
+              {c.values.map((v) => (
+                <option key={v} value={v}>
+                  {v}
+                  {fs ? ` · ${Math.round(parseFloat(v) * fs)}px` : ''}
+                </option>
+              ))}
+            </select>
+          )
+        })()
+      ) : c.kind === 'token' ? (
+        <select
+          value={pending?.to.token ?? token ?? ''}
+          onChange={(e) => apply(c.prop, e.target.value, true, {value: fmt(px), token})}
+        >
+          {!token && !pending && (
+            <option value="">{Number.isFinite(px) ? `${Math.round(px)} (no token)` : value}</option>
+          )}
+          {c.groups.map((g) =>
+            tokens[g]?.tokens.length ? (
+              <optgroup key={g} label={tokens[g].label}>
+                {tokens[g].tokens.map((t) => (
+                  <option key={t.name} value={t.name}>
+                    {short(t.name)} · {Math.round(t.px)}
+                  </option>
+                ))}
+              </optgroup>
+            ) : null,
+          )}
+        </select>
+      ) : (
+        <select
+          value={value}
+          onChange={(e) => apply(c.prop, e.target.value, false, {value, token: null})}
+        >
+          {!c.values.includes(value) && <option value={value}>{value}</option>}
+          {c.values.map((v) => (
+            <option key={v} value={v}>
+              {v.replace('flex-', '').replace('space-', 'space ')}
+            </option>
+          ))}
+        </select>
+      )}
+    </label>
+  )
+
+  const box = (r: DOMRect, color: string, dashed = false) => ({
+    position: 'fixed' as const,
+    left: r.left,
+    top: r.top,
+    width: r.width,
+    height: r.height,
+    outline: `2px ${dashed ? 'dashed' : 'solid'} ${color}`,
+    outlineOffset: -1,
+    pointerEvents: 'none' as const,
+    zIndex: 2147483000,
+  })
+
+  return (
+    <ViewportProvider value={vp}>
+      <div ref={rootRef} id="dt-tweak" data-lenis-prevent>
+        <style>{CSS_TEXT + TOKEN_PANEL_CSS + VIEWPORT_CSS}</style>
+        {open && (
+          <>
+            <BreakpointBar>{outbox}</BreakpointBar>
+            <PreviewStage insetLeft={16} insetRight={16} />
+          </>
+        )}
+        <TokenPanel
+          key={tokensKey}
+          show={open}
+          minimized={tokMin}
+          onToggleMin={() => setTokMin((m) => !m)}
+          onDraft={setTokenDraft}
+          focus={tokenFocus}
+        />
+        {active && hoverRect && <div style={box(hoverRect, '#3b82f6', true)} />}
+        {active && selected && selRect && <div style={box(selRect, '#ee552b')} />}
+        {active &&
+          selected &&
+          matchRects.map((r, i) => <div key={`m${i}`} style={box(r, '#ee552b', true)} />)}
+        {open &&
+          pins.map((p) => {
+            const nt = notes.find((x) => x.id === p.id)
+            return (
+              <button
+                key={p.id}
+                className={`gt-pin${p.here ? '' : ' gt-pin--other'}${openNote === p.id ? ' gt-pin--open' : ''}`}
+                style={{left: Math.max(4, p.x - 10), top: Math.max(4, p.y - 10)}}
+                onClick={() => nt && revealNote(nt)}
+                title={nt ? `${nt.text}${p.here ? '' : ` (${modeMeta(nt.bp)?.label})`}` : ''}
+              >
+                {p.n}
+              </button>
+            )
+          })}
+        {active &&
+          selected &&
+          bands.map((b, i) => (
+            <div
+              key={i}
+              className="gt-band"
+              style={{
+                left: b.x,
+                top: b.y,
+                width: b.w,
+                height: b.h,
+                background: `${BAND_COLOR[b.kind]}40`,
+                borderColor: BAND_COLOR[b.kind],
+              }}
+            >
+              {b.h >= 14 && b.w >= 18 && (
+                <span style={{background: BAND_COLOR[b.kind]}}>{Math.round(b.px)}</span>
+              )}
+            </div>
+          ))}
+
+        {!open && (
+          <button className="gt-fab" onClick={openTool}>
+            Tweak
+            {total > 0 && <span className="gt-badge">{total}</span>}
+          </button>
+        )}
+
+        {open && (
+          <aside className={elMin ? 'gt-panel gt-panel--min' : 'gt-panel'} style={drag.style}>
+            <header
+              className="gt-head"
+              onPointerDown={drag.onPointerDown}
+              onDoubleClick={drag.reset}
+              title="Drag to move · double-click to reset"
+            >
+              <strong>
+                Elements{changes.length > 0 && <span className="gt-badge">{changes.length}</span>}
+              </strong>
+              <span className="gt-muted">
+                Editing <b className="gt-accent">{modeMeta(vp.bp).label}</b>
+              </span>
+              <button
+                className="gt-min-btn"
+                onClick={() => (setElMin((m) => !m), setSelected(null))}
+                title={
+                  elMin
+                    ? 'Open panel (click elements to edit)'
+                    : 'Minimise panel (stops element picking)'
+                }
+              >
+                {elMin ? '▢' : '—'}
+              </button>
+            </header>
+            {!elMin && (
+              <>
+                {!selected && (
+                  <p className="gt-muted gt-pad">Click anything on the page to edit it.</p>
+                )}
+
+                {selected &&
+                  (() => {
+                    const label = layerLabel(selected)
+                    const showAll = showAllFor === selected
+                    const ownSpacing = nearby.some((n) => n.depth === 0)
+                    const source = !ownSpacing
+                      ? (nearby.find((n) => n.depth > 0 && !/left|right/.test(n.prop)) ??
+                        nearby.find((n) => n.depth > 0))
+                      : undefined
+                    const hasText = Array.from(selected.childNodes).some(
+                      (n) => n.nodeType === 3 && n.textContent?.trim(),
+                    )
+                    const visible = (r: (typeof rows)[number]) => {
+                      if (showAll || r.pending) return true
+                      if (r.c.prop === 'display') return false
+                      if (r.c.prop === 'font-size' || r.c.prop === 'line-height') return hasText
+                      if (r.c.prop === 'max-width') return r.value !== 'none'
+                      if (r.c.kind === 'token') return r.px > 0.5
+                      return true
+                    }
+                    const section = (title: string, props: string[]) => {
+                      const list = rows.filter((r) => props.includes(r.c.prop) && visible(r))
+                      if (!list.length) return null
+                      return (
+                        <div className="gt-sec">
+                          <div className="gt-sec-title">{title}</div>
+                          {list.map(renderControl)}
+                        </div>
+                      )
+                    }
+                    const hidden = rows.filter((r) => !visible(r)).length
+                    return (
+                      <section className="gt-pad">
+                        <div className="gt-sel">
+                          <div
+                            className="gt-sel-name"
+                            title={Array.from(selected.classList).join(' ')}
+                          >
+                            <b>{label.name || label.tag}</b>
+                            {blockInfo(selected).blockType && (
+                              <span className="gt-muted">in {blockInfo(selected).blockType}</span>
+                            )}
+                          </div>
+                          <button
+                            onClick={() =>
+                              selected.parentElement && setSelected(selected.parentElement)
+                            }
+                            title="Select the parent element"
+                          >
+                            ↑
+                          </button>
+                          <button
+                            className={showLayers ? 'on' : ''}
+                            onClick={() => setShowLayers((s) => !s)}
+                            title="Show the element tree"
+                          >
+                            Layers
+                          </button>
+                        </div>
+
+                        {(() => {
+                          const goClasses = Array.from(selected.classList).filter((c) =>
+                            hasPrefix(c),
+                          )
+                          if (!goClasses.length) return null
+                          return (
+                            <>
+                              <label className="gt-ctl gt-scope">
+                                <span>Apply to</span>
+                                <select value={scope} onChange={(e) => setScope(e.target.value)}>
+                                  <option value="one">Only this one</option>
+                                  {goClasses.map((c) => (
+                                    <option key={c} value={c}>
+                                      All .{stripPrefix(c)} (
+                                      {
+                                        selected.ownerDocument.querySelectorAll(`.${CSS.escape(c)}`)
+                                          .length
+                                      }
+                                      )
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              {scope !== 'one' && ownChanges.length > 0 && (
+                                <div className="gt-promote">
+                                  <span>
+                                    {ownChanges.length} change
+                                    {ownChanges.length > 1 ? 's' : ''}{' '}
+                                    {ownChanges.length > 1 ? 'are' : 'is'} on just this one. Apply{' '}
+                                    {ownChanges.length > 1 ? 'them' : 'it'} to all .
+                                    {stripPrefix(scope)} (
+                                    {
+                                      selected.ownerDocument.querySelectorAll(
+                                        `.${CSS.escape(scope)}`,
+                                      ).length
+                                    }
+                                    )?
+                                  </span>
+                                  <button
+                                    className="gt-primary-sm"
+                                    onClick={() => promoteToClass(scope)}
+                                  >
+                                    Apply to all
+                                  </button>
+                                </div>
+                              )}
+                            </>
+                          )
+                        })()}
+
+                        {showLayers && (
+                          <ul className="gt-tree" onMouseLeave={() => setHoverRect(null)}>
+                            <LayerNode
+                              el={
+                                selected.closest('[data-block]') ??
+                                selected.closest('header, footer, main') ??
+                                selected.ownerDocument.body
+                              }
+                              depth={0}
+                              selected={selected}
+                              onSelect={setSelected}
+                              onHover={(el) =>
+                                setHoverRect(
+                                  el ? vp.toViewport(el.getBoundingClientRect(), el) : null,
+                                )
+                              }
+                            />
+                          </ul>
+                        )}
+
+                        {source && (
+                          <p className="gt-source">
+                            The space around this comes from <b>.{source.label}</b> (
+                            {source.prop.replace('-', ' ')}).{' '}
+                            <button className="gt-link" onClick={() => setSelected(source.el)}>
+                              Select it
+                            </button>
+                          </p>
+                        )}
+
+                        {section('Spacing', [
+                          'margin-top',
+                          'margin-bottom',
+                          'padding-top',
+                          'padding-bottom',
+                          'padding-left',
+                          'padding-right',
+                          'gap',
+                        ])}
+                        {section('Type', ['font-size', 'line-height'])}
+                        {section('Layout', [
+                          'display',
+                          'flex-direction',
+                          'align-items',
+                          'justify-content',
+                          'max-width',
+                          '--measure',
+                        ])}
+
+                        {(hidden > 0 || showAll) && (
+                          <button
+                            className="gt-link gt-more"
+                            onClick={() => setShowAllFor(showAll ? null : selected)}
+                          >
+                            {showAll ? 'Show less' : `Show all (${hidden} more)`}
+                          </button>
+                        )}
+                      </section>
+                    )
+                  })()}
+
+                <div className="gt-pad gt-comment">
+                  {/* Cursor-style composer: the context tag lives inside the input box */}
+                  <div
+                    className="gt-composer"
+                    onClick={(e) => {
+                      if (e.target === e.currentTarget)
+                        e.currentTarget.querySelector('textarea')?.focus()
+                    }}
+                  >
+                    <div className="gt-composer-tags">
+                      {noteTarget ? (
+                        <span
+                          className="gt-tag-chip"
+                          title="This comment is pinned to this element"
+                        >
+                          <span className="gt-tag-at">@</span>
+                          {layerLabel(noteTarget).name || layerLabel(noteTarget).tag}
+                          <span className="gt-tag-bp">{modeMeta(vp.bp).label}</span>
+                          <button
+                            onClick={() => setUntaggedFor(noteTarget)}
+                            title="Remove tag: comment on the whole page"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ) : selected ? (
+                        <button
+                          className="gt-tag-chip gt-tag-chip--add"
+                          onClick={() => setUntaggedFor(null)}
+                          title="Tag the selected element"
+                        >
+                          <span className="gt-tag-at">@</span>
+                          {layerLabel(selected).name || layerLabel(selected).tag}
+                        </button>
+                      ) : (
+                        <span className="gt-tag-chip gt-tag-chip--add">
+                          <span className="gt-tag-at">@</span>click an element to tag it
+                        </span>
+                      )}
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={noteText}
+                      placeholder={
+                        noteTarget ? 'What should change here?' : 'Comment on this page…'
+                      }
+                      onChange={(e) => setNoteText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) addNote()
+                      }}
+                    />
+                    <div className="gt-composer-foot">
+                      <span className="gt-muted">
+                        {noteTarget ? 'Pinned comment' : 'Page comment'} · ⌘↵
+                      </span>
+                      <button
+                        className="gt-send"
+                        disabled={!noteText.trim()}
+                        onClick={addNote}
+                        title="Add comment (⌘↵)"
+                        aria-label="Add comment"
+                      >
+                        ↑
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {(changes.length > 0 || notes.length > 0) && (
+                  <details className="gt-pad gt-changes">
+                    <summary>
+                      {changes.length} change{changes.length === 1 ? '' : 's'} · {notes.length}{' '}
+                      comment
+                      {notes.length === 1 ? '' : 's'}
+                    </summary>
+                    <ul>
+                      {notes.map((n, i) => (
+                        <li
+                          key={n.id}
+                          className={openNote === n.id ? 'gt-note gt-note--open' : 'gt-note'}
+                        >
+                          <button
+                            className="gt-link gt-note-where"
+                            onClick={() => revealNote(n)}
+                            title="Select this element"
+                          >
+                            <b>{i + 1}</b> {n.element ? n.element : 'page'}
+                          </button>
+                          <span className="gt-note-text">{n.text}</span>
+                          <span className="gt-bp">{modeMeta(n.bp)?.label}</span>
+                          <button
+                            className="gt-x"
+                            onClick={() => setNotes((list) => list.filter((x) => x.id !== n.id))}
+                            aria-label="Remove comment"
+                          >
+                            ×
+                          </button>
+                        </li>
+                      ))}
+                      {[...changes].reverse().map((ch) => {
+                        const widen = widenTarget(ch)
+                        return (
+                          <li key={ch.id}>
+                            <button
+                              className="gt-link"
+                              onClick={() => reveal(ch)}
+                              title={`${ch.page} · ${ch.selector}`}
+                            >
+                              {ch.scope === 'class' && ch.className
+                                ? `all .${stripPrefix(ch.className)}`
+                                : (
+                                    ch.classes.find((c) => hasPrefix(c)) ??
+                                    ch.selector.split(' > ').pop() ??
+                                    ''
+                                  ).replace(/^dt-/, '')}
+                            </button>
+                            <span>
+                              {ch.property.replace('-', ' ')} →{' '}
+                              <b>{ch.to.token?.replace(/^--/, '') ?? ch.to.value}</b>
+                            </span>
+                            <span className={ch.bp === vp.bp ? 'gt-bp gt-bp--on' : 'gt-bp'}>
+                              {modeMeta(ch.bp)?.label ?? ch.breakpoint}
+                            </span>
+                            {widen && (
+                              <button
+                                className="gt-widen"
+                                onClick={() => promoteToClass(widen.cls, [ch])}
+                                title={`Apply this change to all ${widen.count} .${stripPrefix(widen.cls)} elements at ${modeMeta(ch.bp)?.label ?? ch.breakpoint}`}
+                              >
+                                All .{stripPrefix(widen.cls)} ({widen.count})
+                              </button>
+                            )}
+                            <button className="gt-x" onClick={() => undo(ch)} aria-label="Undo">
+                              ×
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </details>
+                )}
+              </>
+            )}
+          </aside>
+        )}
+      </div>
+    </ViewportProvider>
+  )
+}
+
+/* ---------- layers tree ---------- */
+
+function layerLabel(el: Element) {
+  const go = Array.from(el.classList).filter((c) => hasPrefix(c))
+  const main = go.find((c) => c.includes('__')) ?? go[0]
+  if (main) return {tag: el.tagName.toLowerCase(), name: stripPrefix(main)}
+  const block = (el as HTMLElement).dataset?.block
+  return {tag: el.tagName.toLowerCase(), name: block ? `block: ${block}` : ''}
+}
+
+function hasSpacing(el: Element) {
+  const cs = csOf(el)
+  return (
+    SPACING_PROPS.some((p) => p !== 'gap' && parseFloat(cs.getPropertyValue(p)) > 0.5) ||
+    (/flex|grid/.test(cs.display) && parseFloat(cs.columnGap || cs.gap) > 0.5) ||
+    (/flex|grid/.test(cs.display) && parseFloat(cs.rowGap) > 0.5)
+  )
+}
+
+function LayerNode({
+  el,
+  depth,
+  selected,
+  onSelect,
+  onHover,
+}: {
+  el: Element
+  depth: number
+  selected: HTMLElement
+  onSelect: (el: HTMLElement) => void
+  onHover: (el: HTMLElement | null) => void
+}) {
+  const [open, setOpen] = useState<boolean | null>(null)
+  const onPath = el === selected || el.contains(selected)
+  const kids =
+    el.tagName === 'svg'
+      ? []
+      : Array.from(el.children).filter((k) => !['SCRIPT', 'STYLE', 'TEMPLATE'].includes(k.tagName))
+  const expanded = open ?? onPath
+  const {tag, name} = layerLabel(el)
+  return (
+    <li>
+      <div
+        className={el === selected ? 'gt-layer gt-layer--sel' : 'gt-layer'}
+        style={{paddingLeft: depth * 10}}
+        onMouseEnter={() => onHover(el as HTMLElement)}
+        onMouseLeave={() => onHover(null)}
+      >
+        <button className="gt-twisty" disabled={!kids.length} onClick={() => setOpen(!expanded)}>
+          {kids.length ? (expanded ? '▾' : '▸') : '·'}
+        </button>
+        <button className="gt-layer-name" onClick={() => onSelect(el as HTMLElement)}>
+          <span className="gt-muted">{tag}</span> {name}
+        </button>
+        {hasSpacing(el) && <i className="gt-dot" title="Has margin, padding or gap" />}
+      </div>
+      {expanded && kids.length > 0 && (
+        <ul>
+          {kids.slice(0, 40).map((k, i) => (
+            <LayerNode
+              key={i}
+              el={k}
+              depth={depth + 1}
+              selected={selected}
+              onSelect={onSelect}
+              onHover={onHover}
+            />
+          ))}
+        </ul>
+      )}
+    </li>
+  )
+}
+
+const CSS_TEXT = `
+html.dt-tweaking, html.dt-tweaking * { cursor: crosshair !important; }
+html.dt-tweaking #dt-tweak * { cursor: default !important; }
+html.dt-tweaking #dt-tweak :is(button:not(:disabled), select, summary) { cursor: pointer !important; }
+#dt-tweak, #dt-tweak * { box-sizing: border-box; font: 12px/1.4 ui-sans-serif, system-ui, sans-serif; letter-spacing: 0; text-transform: none; }
+#dt-tweak button { cursor: pointer; border: 1px solid #ffffff26; background: #ffffff0f; color: #f5f5f5; border-radius: 6px; padding: 4px 8px; }
+#dt-tweak button:disabled { opacity: .4; cursor: default; }
+#dt-tweak .gt-fab { position: fixed; right: 16px; bottom: 16px; z-index: 2147483001; background: #0d0d0d; border-color: #ee552b; padding: 8px 14px; border-radius: 999px; font-weight: 600; }
+#dt-tweak .gt-badge { margin-left: 6px; background: #ee552b; border-radius: 999px; padding: 0 6px; }
+#dt-tweak .gt-panel { position: fixed; right: 16px; bottom: 16px; width: 320px; max-height: calc(100vh - 88px); overflow: auto; z-index: 2147483001; background: #141414; color: #f5f5f5; border: 1px solid #ffffff1f; border-radius: 10px; box-shadow: 0 12px 40px #0008; }
+#dt-tweak .gt-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid #ffffff1a; }
+#dt-tweak .gt-head > strong { margin-right: auto; display: flex; align-items: center; }
+#dt-tweak .gt-panel--min { overflow: hidden; }
+#dt-tweak .gt-panel--min .gt-head { border-bottom: 0; }
+html #dt-tweak .gt-min-btn { cursor: pointer !important; padding: 0 8px; line-height: 20px; }
+#dt-tweak .vp-actions { position: relative; display: flex; align-items: center; gap: 6px; padding-left: 10px; border-left: 1px solid #ffffff1f; }
+#dt-tweak .vp-count { font-size: 11px; color: #9a9a9a; white-space: nowrap; margin-right: 4px; }
+#dt-tweak .vp-count b { color: #ee552b; }
+#dt-tweak .vp-close { background: none; border-color: transparent; }
+#dt-tweak .vp-status { position: absolute; top: calc(100% + 12px); right: 0; width: 340px; padding: 8px 10px; background: #141414; border: 1px solid #ffffff1f; border-radius: 8px; font-size: 11px; box-shadow: 0 8px 30px #0008; }
+#dt-tweak .gt-pad { padding: 10px 12px; }
+#dt-tweak .gt-muted { color: #9a9a9a; }
+#dt-tweak .gt-el { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+#dt-tweak code { font-family: ui-monospace, monospace; color: #93c5fd; }
+#dt-tweak .gt-chip { font-family: ui-monospace, monospace; font-size: 11px; background: #ffffff12; border-radius: 4px; padding: 1px 5px; }
+#dt-tweak .gt-chip--go { background: #ee552b33; color: #ffb59f; }
+#dt-tweak .gt-row-actions { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
+#dt-tweak .gt-controls { display: grid; gap: 6px; margin-top: 8px; }
+#dt-tweak .gt-ctl { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 8px; }
+#dt-tweak .gt-ctl--changed > span { color: #ee552b; font-weight: 600; }
+#dt-tweak select { width: 100%; background: #0d0d0d; color: #f5f5f5; border: 1px solid #ffffff26; border-radius: 6px; padding: 4px 6px; }
+#dt-tweak .gt-changes { border-top: 1px solid #ffffff1a; }
+#dt-tweak ul { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 4px; }
+#dt-tweak .gt-changes li { display: grid; grid-template-columns: auto 1fr auto auto auto; gap: 6px; align-items: center; }
+#dt-tweak .gt-link { background: none; border: 0; padding: 0; color: #ffb59f; text-decoration: underline; }
+#dt-tweak .gt-x { padding: 0 6px; }
+#dt-tweak .gt-band { position: fixed; pointer-events: none; z-index: 2147482999; border: 1px dashed; display: flex; align-items: center; justify-content: center; }
+#dt-tweak .gt-band span { color: #000; font-size: 10px; font-weight: 700; padding: 0 4px; border-radius: 3px; }
+#dt-tweak .gt-ctl--zero > span { color: #6b6b6b; }
+#dt-tweak .gt-tree { margin-top: 8px; padding: 6px 8px; background: #ffffff08; border-radius: 6px; }
+#dt-tweak .gt-tree summary { cursor: pointer; font-weight: 600; }
+#dt-tweak .gt-tree ul { display: block; margin: 2px 0 0; max-height: 220px; overflow: auto; }
+#dt-tweak .gt-tree ul ul { max-height: none; overflow: visible; margin: 0; }
+#dt-tweak .gt-layer { display: flex; align-items: center; gap: 2px; border-radius: 4px; white-space: nowrap; }
+#dt-tweak .gt-layer:hover { background: #3b82f622; }
+#dt-tweak .gt-layer--sel { background: #ee552b33; }
+#dt-tweak .gt-layer button { background: none; border: 0; padding: 1px 2px; text-align: left; }
+#dt-tweak .gt-twisty { width: 14px; color: #9a9a9a; }
+#dt-tweak .gt-layer-name { overflow: hidden; text-overflow: ellipsis; }
+#dt-tweak .gt-dot { width: 6px; height: 6px; border-radius: 50%; background: #f59e0b; flex: none; }
+#dt-tweak .gt-changes { position: sticky; bottom: 0; background: #141414; z-index: 1; }
+#dt-tweak .gt-changes ul { max-height: 160px; overflow: auto; }
+#dt-tweak .gt-changes li.gt-note { grid-template-columns: auto 1fr auto auto; }
+#dt-tweak .gt-hint { margin: 2px 0 4px; font-size: 11px; }
+#dt-tweak .gt-accent { color: #ee552b; }
+#dt-tweak .gt-bp { font-size: 10px; padding: 0 5px; border-radius: 999px; background: #ffffff14; color: #9a9a9a; }
+#dt-tweak .gt-bp--on { background: #ee552b33; color: #ffb59f; }
+#dt-tweak .gt-sel { display: flex; align-items: center; gap: 4px; }
+#dt-tweak .gt-sel-name { margin-right: auto; display: grid; min-width: 0; }
+#dt-tweak .gt-sel-name b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#dt-tweak .gt-sel button.on, #dt-tweak .gt-toggle button.on { background: #ee552b; border-color: #ee552b; }
+#dt-tweak .gt-widen { padding: 1px 6px; font-size: 10px; border-radius: 999px; background: #ee552b26; border-color: #ee552b66; color: #ffd2c4; white-space: nowrap; }
+#dt-tweak .gt-widen:hover { background: #ee552b; color: #fff; }
+#dt-tweak .gt-promote { margin-top: 8px; padding: 8px; display: grid; gap: 6px; font-size: 11px; background: #ee552b1a; border: 1px solid #ee552b55; border-radius: 6px; color: #ffd2c4; }
+#dt-tweak .gt-promote .gt-primary-sm { justify-self: start; background: #ee552b; border-color: #ee552b; font-weight: 600; }
+#dt-tweak .gt-source { margin: 8px 0 0; padding: 6px 8px; font-size: 11px; background: #f59e0b1a; border-radius: 6px; color: #fcd34d; }
+#dt-tweak .gt-sec { margin-top: 12px; display: grid; gap: 6px; }
+#dt-tweak .gt-sec-title { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: #6b6b6b; }
+#dt-tweak .gt-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+#dt-tweak .gt-more { margin-top: 10px; font-size: 11px; }
+#dt-tweak details.gt-changes summary { cursor: pointer; font-weight: 600; }
+#dt-tweak .gt-tree { margin-top: 8px; padding: 6px 8px; background: #ffffff08; border-radius: 6px; }
+#dt-tweak .gt-scope { margin-top: 8px; }
+#dt-tweak .gt-comment { border-top: 1px solid #ffffff1a; }
+#dt-tweak .gt-composer { display: grid; gap: 4px; padding: 6px; background: #0d0d0d; border: 1px solid #ffffff26; border-radius: 8px; }
+#dt-tweak .gt-composer:focus-within { border-color: #ffffff4d; }
+#dt-tweak .gt-composer-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+#dt-tweak .gt-composer textarea { width: 100%; resize: none; background: none; color: #f5f5f5; border: 0; outline: 0; padding: 2px; font: inherit; }
+#dt-tweak .gt-composer-foot { display: flex; align-items: center; justify-content: space-between; font-size: 10px; }
+#dt-tweak .gt-send { width: 24px; height: 24px; padding: 0; border-radius: 50%; background: #ee552b; border-color: #ee552b; font-weight: 700; }
+#dt-tweak .gt-send:disabled { background: #ffffff14; border-color: transparent; }
+#dt-tweak .gt-tag-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 2px 1px 6px; border-radius: 4px; background: #ffffff14; border: 1px solid #ffffff26; color: #f5f5f5; font-size: 11px; }
+#dt-tweak .gt-tag-chip button { background: none; border: 0; padding: 0 4px; color: #9a9a9a; }
+#dt-tweak .gt-tag-at { color: #ee552b; font-weight: 700; }
+#dt-tweak .gt-tag-bp { color: #9a9a9a; font-size: 10px; }
+#dt-tweak .gt-tag-chip--add { color: #9a9a9a; border-style: dashed; background: none; padding-right: 6px; }
+#dt-tweak .gt-note-where { color: #93c5fd; }
+#dt-tweak .gt-note-text { white-space: normal; }
+html #dt-tweak .gt-pin { position: fixed; z-index: 2147483000; width: 22px; height: 22px; padding: 0; border-radius: 50% 50% 50% 2px; background: #ee552b; border: 2px solid #fff; color: #fff; font-size: 11px; font-weight: 700; line-height: 1; box-shadow: 0 2px 8px #0006; cursor: pointer !important; }
+#dt-tweak .gt-pin--other { background: #6b6b6b; }
+#dt-tweak .gt-pin--open { outline: 2px solid #3b82f6; outline-offset: 2px; }
+#dt-tweak .gt-note--open { background: #3b82f622; border-radius: 4px; }
+#dt-tweak .gt-primary { background: #ee552b; border-color: #ee552b; color: #fff; }
+`

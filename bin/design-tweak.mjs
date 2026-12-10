@@ -1,0 +1,234 @@
+#!/usr/bin/env node
+/**
+ * design-tweak CLI
+ *
+ *   design-tweak init [dir]   wire the tools into a Next.js app (dir: the app's folder, default .)
+ *   design-tweak pull         list design batches waiting in .comments/inbox, pulling new ones
+ *                             sent from staging (the "comments" branch on origin)
+ */
+import {execFileSync} from 'node:child_process'
+import {existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs'
+import path from 'node:path'
+
+const [cmd, ...args] = process.argv.slice(2)
+
+const git = (cwd, ...a) =>
+  execFileSync('git', a, {cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}).trim()
+
+function repoRoot(from) {
+  try {
+    return git(from, 'rev-parse', '--show-toplevel')
+  } catch {
+    return path.resolve(from)
+  }
+}
+
+const rel = (from, to) => {
+  const r = path.relative(from, to).split(path.sep).join('/')
+  return r.startsWith('.') ? r : `./${r}`
+}
+
+/** write a file unless it exists; returns a line for the summary */
+function put(file, content, root) {
+  const shown = path.relative(root, file) || file
+  if (existsSync(file)) return `  skip    ${shown} (exists)`
+  mkdirSync(path.dirname(file), {recursive: true})
+  writeFileSync(file, content)
+  return `  create  ${shown}`
+}
+
+/* ---------- init ---------- */
+
+function init() {
+  const dir = path.resolve(args.find((a) => !a.startsWith('-')) ?? '.')
+  const pkgFile = path.join(dir, 'package.json')
+  if (!existsSync(pkgFile)) fail(`No package.json in ${dir}. Pass the Next.js app folder: design-tweak init frontend`)
+  const pkg = JSON.parse(readFileSync(pkgFile, 'utf8'))
+  const deps = {...pkg.dependencies, ...pkg.devDependencies}
+  if (!deps.next) fail(`${dir} is not a Next.js app (no "next" dependency). Pass the app folder.`)
+
+  const appDir = ['app', 'src/app'].map((d) => path.join(dir, d)).find((d) => existsSync(d))
+  if (!appDir) fail('No app/ or src/app/ folder: design-tweak needs the App Router.')
+  const layout = ['tsx', 'jsx', 'js', 'ts']
+    .map((x) => path.join(appDir, `layout.${x}`))
+    .find((f) => existsSync(f))
+
+  const root = repoRoot(dir)
+  const fromRoot = path.relative(root, dir).split(path.sep).join('/')
+  const tokensPath = (fromRoot ? `${fromRoot}/` : '') + 'tokens.json'
+  const configFile = path.join(dir, 'design-tools.config.ts')
+  const out = []
+
+  out.push(
+    put(
+      configFile,
+      `import {defineConfig} from 'design-tweak/config'
+
+/**
+ * Design tools config. Breakpoints must match the site's CSS media queries (smallest first;
+ * "max" is inclusive, the base breakpoint is the one styled without a media query).
+ */
+export default defineConfig({
+  breakpoints: [
+    {key: 'Mobile', label: 'Mobile', short: 'M', max: 767, snap: 390},
+    {key: 'Tablet', label: 'Tablet', short: 'T', max: 1279, snap: 834},
+    {key: 'Desktop', label: 'Desktop', short: 'D', max: null, snap: 1440, base: true},
+  ],
+  // class prefix of your own components, used to name elements (e.g. 'go-'); '' = any class
+  classPrefix: '',
+  agentNotes: {
+    // elements: '- The CSS lives in app/globals.css.',
+    // tokens: '- Token values live in tokens.json; run \`npm run tokens\` after editing.',
+  },
+})
+`,
+      root,
+    ),
+  )
+  out.push(
+    put(
+      path.join(appDir, 'api/design-tools/route.ts'),
+      `import {createInboxHandler} from 'design-tweak/server'
+
+// Send from Tweak / Comments: writes .comments/inbox/<stamp>.md (locally), or commits it to the
+// COMMENTS_GITHUB_BRANCH branch when COMMENTS_GITHUB_TOKEN + COMMENTS_GITHUB_REPO are set.
+export const {GET, POST} = createInboxHandler()
+`,
+      root,
+    ),
+  )
+  out.push(
+    put(
+      path.join(appDir, 'api/design-tools/tokens/route.ts'),
+      `import {createTokensHandler} from 'design-tweak/server'
+
+// Tokens panel data (dev only). Paths are relative to the repo root.
+export const {GET} = createTokensHandler({
+  tokens: '${tokensPath}',
+  // fluid: 'tokens.fluid.json',
+  // config: 'tokens/config.json',
+})
+`,
+      root,
+    ),
+  )
+
+  out.push(put(path.join(root, '.comments/inbox/.gitkeep'), '', root))
+  out.push(put(path.join(root, '.comments/done/.gitkeep'), '', root))
+  out.push(put(path.join(root, '.comments/README.md'), AGENT_README, root))
+
+  // npm run comments at the repo root
+  const rootPkgFile = path.join(root, 'package.json')
+  if (existsSync(rootPkgFile)) {
+    const raw = readFileSync(rootPkgFile, 'utf8')
+    const rootPkg = JSON.parse(raw)
+    rootPkg.scripts ??= {}
+    if (rootPkg.scripts.comments) out.push(`  skip    "comments" script (exists: ${rootPkg.scripts.comments})`)
+    else {
+      rootPkg.scripts.comments = 'design-tweak pull'
+      const indent = raw.match(/^\s+/m)?.[0] ?? '  '
+      writeFileSync(rootPkgFile, JSON.stringify(rootPkg, null, indent) + '\n')
+      out.push(`  update  ${path.relative(root, rootPkgFile)} (script "comments")`)
+    }
+  }
+
+  let manual = false
+  if (!layout) manual = true
+  else {
+    let src = readFileSync(layout, 'utf8')
+    if (src.includes('design-tweak')) out.push(`  skip    ${path.relative(root, layout)} (already wired)`)
+    else if (!src.includes('</body>')) manual = true
+    else {
+      const imports = `import {DesignTools} from 'design-tweak'\nimport designTools from '${rel(path.dirname(layout), configFile).replace(/\.ts$/, '')}'\n`
+      const lastImport = [...src.matchAll(/^import(?:[\s\S]*?from\s+|\s+)['"][^'"]+['"];?[ \t]*$/gm)].pop()
+      const at = lastImport ? lastImport.index + lastImport[0].length + 1 : 0
+      src = src.slice(0, at) + imports + src.slice(at)
+      src = src.replace(
+        /(\n?)(\s*)<\/body>/,
+        `$1$2  {process.env.NODE_ENV !== 'production' && <DesignTools config={designTools} />}\n$2</body>`,
+      )
+      writeFileSync(layout, src)
+      out.push(`  update  ${path.relative(root, layout)} (renders <DesignTools /> in development)`)
+    }
+  }
+
+  console.log(`design-tweak init\n\n${out.join('\n')}\n`)
+  if (manual)
+    console.log(`Add this to your root layout yourself, at the end of <body>:
+
+  import {DesignTools} from 'design-tweak'
+  import designTools from '${rel(appDir, configFile).replace(/\.ts$/, '')}'
+  ...
+  {process.env.NODE_ENV !== 'production' && <DesignTools config={designTools} />}
+`)
+  console.log(`Next:
+  1. Set the breakpoints in ${path.relative(root, configFile)} to match your CSS.
+  2. Run the dev server, open the Tweak / Comment buttons, Send.
+  3. Ask your agent to "do the comments" (see .comments/README.md).`)
+}
+
+const AGENT_README = `# Design comments
+
+The Tweak and Comment tools (package \`design-tweak\`) save each Send as one markdown file in
+\`.comments/inbox/\`: locally the dev server writes it; on a staging site it is committed to the
+\`comments\` branch (set COMMENTS_GITHUB_TOKEN, COMMENTS_GITHUB_REPO, optional COMMENTS_PASSCODE).
+
+When asked to "do the comments":
+
+1. Run \`npm run comments\`. It pulls new batches from \`origin/comments\` and lists what is waiting.
+2. Work on a new branch (\`comments/<date>\`). Make each change the file asks for.
+3. Each file names the commit it was made against. If the code has moved on, find each element
+   again by block, text and selector before editing.
+4. Move the file from \`.comments/inbox/\` to \`.comments/done/\` in the same commit as its changes.
+`
+
+/* ---------- pull ---------- */
+
+function pull() {
+  const root = repoRoot(process.cwd())
+  const branch = process.env.COMMENTS_GITHUB_BRANCH || 'comments'
+  const INBOX = '.comments/inbox'
+  const DONE = '.comments/done'
+  const list = (d) => (existsSync(path.join(root, d)) ? readdirSync(path.join(root, d)).filter((f) => f.endsWith('.md')) : [])
+
+  mkdirSync(path.join(root, INBOX), {recursive: true})
+  const known = new Set([...list(INBOX), ...list(DONE)])
+
+  let pulled = 0
+  try {
+    git(root, 'fetch', 'origin', branch)
+    const remote = git(root, 'ls-tree', '--name-only', `origin/${branch}`, `${INBOX}/`)
+      .split('\n')
+      .filter((f) => f.endsWith('.md'))
+    for (const f of remote) {
+      const name = f.split('/').pop()
+      if (known.has(name)) continue
+      writeFileSync(path.join(root, INBOX, name), git(root, 'show', `origin/${branch}:${f}`) + '\n')
+      pulled++
+    }
+  } catch {
+    // no remote comments branch yet: local comments only
+  }
+
+  const waiting = list(INBOX)
+  if (pulled) console.log(`Pulled ${pulled} new batch${pulled === 1 ? '' : 'es'} from origin/${branch}.`)
+  if (!waiting.length) console.log('No design comments waiting.')
+  else {
+    console.log(`${waiting.length} batch${waiting.length === 1 ? '' : 'es'} waiting:`)
+    for (const f of waiting) console.log(`  ${INBOX}/${f}`)
+  }
+}
+
+/* ---------- main ---------- */
+
+function fail(msg) {
+  console.error(`design-tweak: ${msg}`)
+  process.exit(1)
+}
+
+if (cmd === 'init') init()
+else if (cmd === 'pull') pull()
+else
+  console.log(`Usage:
+  design-tweak init [dir]   wire Tweak + Comments into a Next.js app (dir: the app folder)
+  design-tweak pull         list design batches waiting in .comments/inbox`)
