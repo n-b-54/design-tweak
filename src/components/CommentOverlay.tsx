@@ -39,6 +39,8 @@ type Draft = {
   scope: 'bp' | 'all'
   /** auto tags the user switched off */
   off: string[]
+  /** tags the user switched on by hand (the wording did not match) */
+  on: string[]
 }
 
 /* ---------- auto tags from the wording ---------- */
@@ -85,8 +87,28 @@ const TAGS: {tag: string; words: RegExp; hint: string}[] = [
   },
 ]
 
+/**
+ * Tags shown in the comment box, in order. Every other tag is still detected from the wording
+ * and sent to the agent with its hint: simple on the front, detailed behind.
+ */
+const SHOWN: {tag: string; label: string}[] = [
+  {tag: 'animation', label: 'Animation'},
+  {tag: 'spacing', label: 'Spacing'},
+  {tag: 'size', label: 'Sizing'},
+]
+
 const autoTags = (text: string) => TAGS.filter((t) => t.words.test(text)).map((t) => t.tag)
-const tagsFor = (d: Draft) => autoTags(d.text).filter((t) => !d.off.includes(t))
+const tagsFor = (d: Draft) => [
+  ...autoTags(d.text).filter((t) => !d.off.includes(t)),
+  ...d.on.filter((t) => !autoTags(d.text).includes(t)),
+]
+/** Clicking a shown tag flips it: off if it is on (detected or added), on if it is off. */
+function toggleTag(d: Draft, t: string): Draft {
+  const auto = autoTags(d.text).includes(t)
+  if (tagsFor(d).includes(t))
+    return auto ? {...d, off: [...d.off, t]} : {...d, on: d.on.filter((x) => x !== t)}
+  return auto ? {...d, off: d.off.filter((x) => x !== t)} : {...d, on: [...d.on, t]}
+}
 
 const STORE = 'dt-comment:notes'
 /** the last batch sent, kept for Undo */
@@ -103,7 +125,8 @@ const bpOrder = () => MODES.map((m) => m.label)
 
 /** Device bar: width the page is previewed at for each breakpoint. */
 const devices = () => MODES.map((m) => ({label: m.label, w: m.snap}))
-const BAR_H = 64
+/** gap above the preview frame (the device toggles live in the panel, not a top bar) */
+const BAR_H = 8
 
 const subscribeResize = (cb: () => void) => {
   window.addEventListener('resize', cb)
@@ -131,21 +154,10 @@ function selectorFor(el: Element): string {
   return parts.join(' > ')
 }
 
+/** Element name as the prompt records it: its class without the prefix, else the tag. */
 function labelFor(el: Element) {
   const cls = Array.from(el.classList).find((c) => hasPrefix(c))
-  if (cls) return stripPrefix(cls).replace(/__/, ' › ').replace(/-/g, ' ')
-  const tag = el.tagName.toLowerCase()
-  return (
-    {
-      h1: 'Heading',
-      h2: 'Heading',
-      h3: 'Heading',
-      p: 'Paragraph',
-      img: 'Image',
-      a: 'Link',
-      button: 'Button',
-    }[tag] ?? tag
-  )
+  return cls ? stripPrefix(cls) : el.tagName.toLowerCase()
 }
 
 const snippetOf = (el: Element) => (el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)
@@ -260,7 +272,8 @@ function Comments() {
   const [panelPos, setPanelPos] = useState<{x: number; y: number} | null>(null)
   const dragRef = useRef<{dx: number; dy: number} | null>(null)
   const [status, setStatus] = useState<string | null>(null)
-  const [onlyBp, setOnlyBp] = useState(false)
+  // tag filter in the panel: empty = every comment
+  const [filter, setFilter] = useState<string[]>([])
   const width = useSyncExternalStore(
     subscribeResize,
     () => window.innerWidth,
@@ -347,6 +360,7 @@ function Comments() {
         text: d && !d.noteId ? d.text : '',
         scope: d && !d.noteId ? d.scope : 'bp',
         off: d && !d.noteId ? d.off : [],
+        on: d && !d.noteId ? d.on : [],
       }))
       setTimeout(() => textRef.current?.focus(), 0)
     }
@@ -457,10 +471,11 @@ function Comments() {
       text: n.text,
       scope: n.scope ?? 'bp',
       off: autoTags(n.text).filter((t) => n.tags && !n.tags.includes(t)),
+      on: (n.tags ?? []).filter((t) => !autoTags(n.text).includes(t)),
     })
     if (n.scope !== 'all' && n.breakpoint !== bp)
       flash(
-        `Made at ${n.breakpoint} (${rangeOf(n.breakpoint)}). Pick ${n.breakpoint} in the device bar to see it there.`,
+        `Made at ${n.breakpoint} (${rangeOf(n.breakpoint)}). Pick ${n.breakpoint} in the panel to see it there.`,
       )
     setTimeout(() => textRef.current?.focus(), 0)
   }
@@ -499,7 +514,7 @@ function Comments() {
 
   const copy = async () => {
     await navigator.clipboard.writeText(prompt())
-    markSent('Prompt copied and cleared from the list. Paste it into your agent.')
+    markSent('✓ Copied and cleared. Paste it into your agent.')
   }
 
   const download = () => {
@@ -509,7 +524,7 @@ function Comments() {
     a.download = `comments-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.md`
     a.click()
     URL.revokeObjectURL(a.href)
-    markSent('Downloaded and cleared from the list.')
+    markSent('✓ Downloaded and cleared.')
   }
 
   const [sending, setSending] = useState(false)
@@ -536,8 +551,8 @@ function Comments() {
       if (!res.ok) throw new Error(json.error ?? res.statusText)
       markSent(
         json.mode === 'github'
-          ? `Sent to the repo (branch "${json.branch}"). The developer will pick it up.`
-          : `Sent: saved ${json.file}. Tell your agent "do the comments".`,
+          ? `✓ Sent to the ${json.branch} branch.`
+          : '✓ Sent. Tell your agent "do the comments".',
       )
     } catch (e) {
       flash(`Send failed: ${(e as Error).message}. Use Copy prompt instead.`)
@@ -575,40 +590,14 @@ function Comments() {
     outline: `2px ${dashed ? 'dashed' : 'solid'} ${color}`,
   })
 
+  const shownTags = (n: Note) => SHOWN.filter((s) => n.tags?.includes(s.tag))
+  const listed = notes.filter((n) => !filter.length || n.tags?.some((t) => filter.includes(t)))
+  const notesAt = (label: string) => notes.some((n) => n.scope !== 'all' && n.breakpoint === label)
+
   return (
     <div id={ROOT_ID}>
       <style>{THEME_CSS + CSS_TEXT}</style>
 
-      {open && (
-        <div className="gc-bar">
-          <div className="gc-devices" role="tablist" aria-label="Preview device">
-            <button
-              className={frameW == null ? 'on' : ''}
-              onClick={() => pickDevice(null)}
-              title="Comment on this window at its real size"
-            >
-              Screen
-              <small>{width}px</small>
-            </button>
-            {devices().map((d) => (
-              <button
-                key={d.label}
-                className={frameW === d.w ? 'on' : ''}
-                onClick={() => pickDevice(d.w)}
-                title={`${d.label} ${rangeOf(d.label)}: preview at ${d.w}px`}
-              >
-                {d.label}
-                {breakpointOf(width) === d.label && <i title="This window is here" />}
-                <small>{rangeOf(d.label)}</small>
-              </button>
-            ))}
-          </div>
-          <span className="gc-readout">
-            {viewW}px · {bp}
-            {frameScale < 1 ? ` · ${Math.round(frameScale * 100)}%` : ''}
-          </span>
-        </div>
-      )}
       {open && frameW && (
         <div className="gc-stage">
           <div
@@ -636,7 +625,7 @@ function Comments() {
       )}
 
       {open && hover && hover.el !== draft?.el && (
-        <div className="gc-outline gc-outline--hover" style={box(hover.r, 'var(--dt-change)')}>
+        <div className="gc-outline gc-outline--hover" style={box(hover.r, 'var(--dt-change)', true)}>
           <span className={hover.r.top < 22 ? 'gc-label gc-label--in' : 'gc-label'}>
             {labelFor(hover.el)}
             <em>
@@ -678,43 +667,39 @@ function Comments() {
           </button>
           <div className="gc-input" onClick={() => textRef.current?.focus()}>
             <div className="gc-chips">
-              <span className="gc-chip" title={`Commenting on this element at ${bp}`}>
-                @ {labelFor(draft.el)}
-                <span>{draft.scope === 'all' ? 'All sizes' : bp}</span>
+              <span className="gc-chip" title={Array.from(draft.el.classList).join(' ')}>
+                {labelFor(draft.el)}
               </span>
-              {autoTags(draft.text).map((t) => {
-                const off = draft.off.includes(t)
+              {SHOWN.map(({tag, label}) => {
+                const on = tagsFor(draft).includes(tag)
                 return (
                   <button
-                    key={t}
-                    className={off ? 'gc-hash gc-hash--off' : 'gc-hash'}
-                    title={
-                      off
-                        ? 'Switched off: click to include'
-                        : 'Picked up from your wording: click to remove'
-                    }
+                    key={tag}
+                    className={on ? `gc-tag-btn is-on gc-tag--${tag}` : 'gc-tag-btn'}
+                    title={on ? 'Click to remove this tag' : 'Click to add this tag'}
                     onClick={(e) => {
                       e.stopPropagation()
-                      setDraft({
-                        ...draft,
-                        off: off ? draft.off.filter((x) => x !== t) : [...draft.off, t],
-                      })
+                      setDraft(toggleTag(draft, tag))
                     }}
                   >
-                    #{t}
+                    {label}
                   </button>
                 )
               })}
             </div>
             <textarea
               ref={textRef}
-              rows={3}
-              placeholder="What should change here?"
+              rows={2}
+              placeholder="Enter your changes"
               value={draft.text}
               onChange={(e) => setDraft({...draft, text: e.target.value})}
               onKeyDown={(e) => {
-                // Enter saves; Shift+Enter adds a line break. Skip while an IME is composing.
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                // ⌘↵ / Ctrl↵ saves; ↵ is a new line. Skip while an IME is composing.
+                if (
+                  e.key === 'Enter' &&
+                  (e.metaKey || e.ctrlKey) &&
+                  !e.nativeEvent.isComposing
+                ) {
                   e.preventDefault()
                   if (draft.text.trim()) save()
                 }
@@ -722,32 +707,24 @@ function Comments() {
             />
           </div>
           <div className="gc-foot">
-            <div className="gc-scope" role="group" aria-label="Applies to">
-              <button
-                className={draft.scope === 'bp' ? 'on' : ''}
-                onClick={() => setDraft({...draft, scope: 'bp'})}
-                title={`Only ${bp} (${rangeOf(bp)})`}
-              >
-                {bp} only
-              </button>
-              <button
-                className={draft.scope === 'all' ? 'on' : ''}
-                onClick={() => setDraft({...draft, scope: 'all'})}
-              >
-                All sizes
-              </button>
-            </div>
-            <span title="↵ to save · ⇧↵ new line · Esc to cancel">↵</span>
+            <span className="gc-where" title={rangeOf(bp)}>
+              <i />
+              {draft.scope === 'all' ? 'All breakpoints' : `${bp} · ${viewW}px`}
+            </span>
             {draft.noteId && (
               <button className="gc-link" onClick={() => remove(draft.noteId!)}>
                 Delete
               </button>
             )}
+            <span className="gc-kbd" title="⌘↵ to save · ↵ new line · Esc to cancel">
+              ⌘↵
+            </span>
             <button
               className="gc-send"
               disabled={!draft.text.trim()}
               onClick={save}
-              title="Save (↵)"
+              title="Save (⌘↵)"
+              aria-label="Save"
             >
               ↑
             </button>
@@ -758,7 +735,7 @@ function Comments() {
       {!open ? (
         <button className="gc-fab" onClick={openTool}>
           Comment
-          {notes.length > 0 && <span className="gc-badge">{notes.length}</span>}
+          {notes.length > 0 && <i className="gc-dot" />}
         </button>
       ) : (
         <aside
@@ -795,97 +772,110 @@ function Comments() {
               if (!(e.target as HTMLElement).closest('button')) setPanelPos(null)
             }}
           >
-            <span className="gc-badge gc-badge--title">Comments</span>
-            <span className="gc-bp" title={rangeOf(bp)}>
-              <i />
-              {bp} · {width}px
-            </span>
-            <button onClick={() => setListMin((m) => !m)} title={listMin ? 'Expand' : 'Minimise'}>
-              {listMin ? '+' : '—'}
+            <strong>Comments</strong>
+            <button
+              className="gc-icon"
+              onClick={() => setListMin((m) => !m)}
+              title={listMin ? 'Expand' : 'Minimise'}
+            >
+              {listMin ? '+' : '–'}
             </button>
-            <button onClick={() => (setOpen(false), setDraft(null))} title="Close (Esc)">
-              ✕
+            <button
+              className="gc-icon"
+              onClick={() => (setOpen(false), setDraft(null))}
+              title="Close (Esc)"
+            >
+              ×
             </button>
           </header>
           {!listMin && (
-            <>
-              <p className="gc-muted gc-help">
-                Click any element to comment on it. Comments are tagged {bp} ({rangeOf(bp)}); pick a
-                device in the bar at the top to comment on another breakpoint.
-              </p>
-              {notes.length > 0 && (
-                <div className="gc-filter">
-                  <button className={!onlyBp ? 'on' : ''} onClick={() => setOnlyBp(false)}>
-                    All ({notes.length})
-                  </button>
-                  <button className={onlyBp ? 'on' : ''} onClick={() => setOnlyBp(true)}>
-                    {bp} ({notes.filter((n) => n.scope === 'all' || n.breakpoint === bp).length})
-                  </button>
+            <div className="gc-body">
+              <div className="gc-row">
+                <div className="gc-seg" role="group" aria-label="Filter by tag">
+                  {SHOWN.map(({tag, label}) => (
+                    <button
+                      key={tag}
+                      className={filter.includes(tag) ? 'on' : ''}
+                      onClick={() =>
+                        setFilter((f) => (f.includes(tag) ? f.filter((x) => x !== tag) : [...f, tag]))
+                      }
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
-              )}
-              {notes.length > 0 && (
-                <ol className="gc-list">
-                  {notes
-                    .filter((n) => !onlyBp || n.scope === 'all' || n.breakpoint === bp)
-                    .map((n) => (
+                <div className="gc-seg gc-seg--icons" role="tablist" aria-label="Preview breakpoint">
+                  <button
+                    className={frameW == null ? 'on' : ''}
+                    onClick={() => pickDevice(null)}
+                    title={`This window (${width}px, ${breakpointOf(width)})`}
+                  >
+                    <DeviceIcon w={0} />
+                  </button>
+                  {devices().map((d) => (
+                    <button
+                      key={d.label}
+                      className={frameW === d.w ? 'on' : ''}
+                      onClick={() => pickDevice(d.w)}
+                      title={`${d.label} ${rangeOf(d.label)} · preview at ${d.w}px`}
+                    >
+                      <DeviceIcon w={d.w} />
+                      {notesAt(d.label) && <i className="gc-dot" />}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {notes.length === 0 ? (
+                <p className="gc-empty">Click anything on the page to comment on it.</p>
+              ) : (
+                <>
+                  <div className="gc-title">Comments</div>
+                  <ol className="gc-list">
+                    {listed.map((n) => (
                       <li key={n.id}>
                         <button
                           className="gc-item"
                           onClick={() => editNote(n)}
                           disabled={n.page !== page}
+                          title={`${n.breakpoint}${n.page !== page ? ` · ${n.page}` : ''}`}
                         >
-                          <span className="gc-num">{n.n}</span>
-                          <span>
-                            {n.text}
-                            <small className="gc-muted">
-                              <em
-                                className={
-                                  n.scope === 'all' || n.breakpoint === bp
-                                    ? 'gc-tag gc-tag--here'
-                                    : 'gc-tag'
-                                }
-                              >
-                                {n.scope === 'all' ? 'All sizes' : n.breakpoint}
-                              </em>
-                              {n.element}
-                              {n.tags?.map((t) => (
-                                <b key={t} className="gc-hash gc-hash--small">
-                                  #{t}
-                                </b>
-                              ))}
-                              {n.page !== page ? ` · ${n.page}` : ''}
-                            </small>
-                          </span>
+                          <span className="gc-el">{n.element}</span>
+                          <span className="gc-text">{n.text}</span>
+                          {shownTags(n).map((s) => (
+                            <i key={s.tag} className={`gc-tag-dot gc-tag--${s.tag}`} title={s.label} />
+                          ))}
                         </button>
                         <button className="gc-x" onClick={() => remove(n.id)} title="Delete">
                           ×
                         </button>
                       </li>
                     ))}
-                </ol>
+                  </ol>
+                  <button className="gc-clear" onClick={clearAll}>
+                    Clear all
+                  </button>
+                </>
               )}
               <div className="gc-actions">
                 <button disabled={!notes.length} onClick={copy}>
                   Copy prompt
                 </button>
                 <button disabled={!notes.length} onClick={download}>
-                  Download .md
-                </button>
-                <button disabled={!notes.length} onClick={clearAll}>
-                  Clear
+                  Download md
                 </button>
                 <button
                   className="gc-primary"
                   disabled={!notes.length || sending}
                   onClick={() => send()}
                 >
-                  {sending ? 'Sending…' : 'Send to repo'}
+                  {sending ? 'Sending…' : 'Send'}
                 </button>
               </div>
-            </>
+            </div>
           )}
           {status && (
-            <p className="gc-status">
+            <p className={status.startsWith('✓') ? 'gc-status' : 'gc-status gc-status--error'}>
               {status}
               {lastSent && (
                 <button className="gc-undo" onClick={undoSent}>
@@ -900,78 +890,101 @@ function Comments() {
   )
 }
 
+/** Small outline device icon: 0 = this window (monitor), else picked by preview width. */
+export function DeviceIcon({w}: {w: number}) {
+  const p = {fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const}
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true" {...p}>
+      {w === 0 ? (
+        <>
+          <rect x="2" y="3" width="20" height="14" rx="2" />
+          <path d="M8 21h8M12 17v4" />
+        </>
+      ) : w < 600 ? (
+        <>
+          <rect x="6" y="2" width="12" height="20" rx="2" />
+          <path d="M12 18h.01" />
+        </>
+      ) : w < 1100 ? (
+        <>
+          <rect x="4" y="2" width="16" height="20" rx="2" />
+          <path d="M12 18h.01" />
+        </>
+      ) : (
+        <>
+          <rect x="3" y="4" width="18" height="12" rx="2" />
+          <path d="M2 20h20" />
+        </>
+      )}
+    </svg>
+  )
+}
+
 const CSS_TEXT = `
 html.gc-picking, html.gc-picking * { cursor: crosshair !important; }
 html.gc-picking #dt-comment button, html.gc-picking #dt-comment button * { cursor: pointer !important; }
 html.gc-picking #dt-comment textarea { cursor: text !important; }
 #dt-comment, #dt-comment * { box-sizing: border-box; font: 12px/1.4 var(--dt-font); letter-spacing: 0; text-transform: none; }
-#dt-comment button { cursor: pointer; border: 1px solid var(--dt-line); background: var(--dt-hover); color: var(--dt-text); border-radius: 6px; padding: 4px 8px; }
+#dt-comment button { cursor: pointer; border: 0; background: var(--dt-chip); color: var(--dt-text); border-radius: 6px; padding: 4px 8px; }
 #dt-comment button:disabled { opacity: .4; cursor: default; }
-#dt-comment .gc-muted { color: var(--dt-text-3); }
 #dt-comment .gc-outline { position: fixed; pointer-events: none; z-index: 2147483000; outline-offset: -1px; }
 #dt-comment .gc-outline--hover { background: var(--dt-change-soft); }
-#dt-comment .gc-label { position: absolute; left: -2px; bottom: 100%; margin-bottom: 2px; display: inline-flex; gap: 6px; padding: 1px 6px; border-radius: 3px; background: var(--dt-change); color: #fff; font-size: 11px; font-weight: 600; white-space: nowrap; }
+#dt-comment .gc-label { position: absolute; left: -2px; bottom: 100%; margin-bottom: 2px; display: inline-flex; gap: 6px; padding: 1px 6px; border-radius: 4px; background: var(--dt-change); color: var(--dt-inverse-text); font-size: 11px; font-weight: 600; white-space: nowrap; }
 #dt-comment .gc-label--in { bottom: auto; top: 2px; left: 2px; }
-#dt-comment .gc-label em { font-style: normal; font-weight: 400; opacity: .8; font-size: 10px; }
+#dt-comment .gc-label em { font-style: normal; font-weight: 400; opacity: .7; font-size: 10px; }
 html.dt-tweak-open #dt-comment .gc-fab { display: none; }
-#dt-comment .gc-fab { position: fixed; right: 112px; bottom: 16px; z-index: 2147483001; background: var(--dt-inset); border-color: var(--dt-change); padding: 8px 14px; border-radius: 999px; font-weight: 600; }
-#dt-comment .gc-badge { margin-left: 6px; background: var(--dt-change); border-radius: 999px; padding: 0 6px; font-weight: 600; }
-#dt-comment .gc-badge--title { margin: 0; padding: 2px 8px; font-size: 11px; }
-#dt-comment .gc-panel { position: fixed; right: 16px; bottom: 16px; width: 320px; max-height: calc(100vh - 32px); overflow: auto; z-index: 2147483001; background: var(--dt-panel); color: var(--dt-text); border: 1px solid var(--dt-line); border-radius: 10px; box-shadow: 0 12px 40px #0008; }
-#dt-comment .gc-panel header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--dt-active); }
-#dt-comment .gc-panel header .gc-muted { flex: 1; font-size: 11px; }
+#dt-comment .gc-fab { position: fixed; right: 112px; bottom: 16px; z-index: 2147483001; background: var(--dt-panel); padding: 8px 14px; border-radius: 8px; font-weight: 600; box-shadow: var(--dt-shadow); }
+#dt-comment .gc-dot { position: absolute; top: 2px; right: 2px; width: 4px; height: 4px; border-radius: 50%; background: var(--dt-change); }
+#dt-comment .gc-panel { position: fixed; right: 16px; bottom: 16px; width: 320px; max-height: calc(100vh - 32px); overflow: auto; z-index: 2147483001; background: var(--dt-panel); color: var(--dt-text); border: 1px solid var(--dt-line); border-radius: 10px; box-shadow: var(--dt-shadow); }
+#dt-comment .gc-panel header { display: flex; align-items: center; gap: 4px; padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--dt-hover); }
+#dt-comment .gc-panel header strong { margin-right: auto; font-weight: 600; }
 #dt-comment .gc-panel--min header { border-bottom: 0; }
+#dt-comment .gc-icon { width: 20px; height: 20px; padding: 0; display: grid; place-items: center; background: var(--dt-chip); color: var(--dt-text-3); border-radius: 5px; font-size: 13px; line-height: 1; }
 #dt-comment .gc-drag { cursor: grab; user-select: none; touch-action: none; }
 #dt-comment .gc-drag:active { cursor: grabbing; }
-#dt-comment .gc-drag button { cursor: pointer; }
-#dt-comment .gc-help { margin: 10px 12px 0; font-size: 11px; }
-#dt-comment .gc-list { list-style: none; margin: 8px 0 0; padding: 0 12px; display: grid; gap: 4px; }
-#dt-comment .gc-list li { display: flex; gap: 4px; align-items: flex-start; }
-#dt-comment .gc-item { flex: 1; display: flex; gap: 8px; text-align: left; background: var(--dt-hover); border: 0; padding: 6px 8px; }
-#dt-comment .gc-item small { display: block; font-size: 10px; margin-top: 2px; }
-#dt-comment .gc-num { flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--dt-change); display: grid; place-items: center; font-size: 10px; font-weight: 700; }
-#dt-comment .gc-x { border: 0; background: none; color: var(--dt-text-3); padding: 4px 6px; }
-#dt-comment .gc-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px; }
-#dt-comment .gc-primary { background: var(--dt-inverse); border-color: var(--dt-inverse); color: var(--dt-inverse-text); font-weight: 600; margin-left: auto; }
-#dt-comment .gc-status { margin: 0 12px 12px; padding: 8px 10px; background: var(--dt-hover); border-radius: 6px; font-size: 11px; }
-#dt-comment .gc-undo { margin-left: 8px; padding: 1px 8px; font-size: 11px; }
-#dt-comment .gc-tags { display: flex; flex-wrap: wrap; gap: 4px; }
-#dt-comment .gc-hash { border: 0; padding: 1px 6px; border-radius: 999px; background: var(--dt-change-soft); color: var(--dt-change); font-size: 10px; font-weight: 600; }
-#dt-comment .gc-hash--off { background: var(--dt-hover); color: var(--dt-text-4); text-decoration: line-through; }
-#dt-comment .gc-hash--small { display: inline-block; margin-left: 4px; padding: 0 5px; }
-#dt-comment .gc-bar { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 32px); width: max-content; overflow-x: auto; z-index: 2147483001; display: flex; align-items: center; gap: 12px; padding: 6px 8px; background: var(--dt-panel); color: var(--dt-text); border: 1px solid var(--dt-line); border-radius: 10px; box-shadow: 0 8px 30px #0008; }
-#dt-comment .gc-devices { display: flex; gap: 2px; padding: 2px; background: var(--dt-inset); border-radius: 8px; }
-#dt-comment .gc-devices button { display: grid; justify-items: start; position: relative; border: 0; background: none; padding: 4px 10px; border-radius: 6px; font-weight: 600; }
-#dt-comment .gc-devices button small { font-size: 10px; font-weight: 400; color: var(--dt-text-3); }
-#dt-comment .gc-devices button.on { background: var(--dt-chip-on); }
-#dt-comment .gc-devices button.on small { color: var(--dt-inverse-text); }
-#dt-comment .gc-devices i { position: absolute; top: 6px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--dt-change); }
-#dt-comment .gc-readout { font-size: 11px; color: var(--dt-text-3); font-variant-numeric: tabular-nums; }
+#dt-comment .gc-body { padding: 12px; display: grid; gap: 12px; }
+#dt-comment .gc-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#dt-comment .gc-seg { display: inline-flex; gap: 2px; padding: 2px; background: var(--dt-inset); border: 1px solid var(--dt-hover); border-radius: 6px; }
+#dt-comment .gc-seg button { position: relative; background: none; color: var(--dt-text-3); padding: 2px 6px; font-size: 11px; border-radius: 4px; }
+#dt-comment .gc-seg button.on { background: var(--dt-chip-on); color: var(--dt-text); }
+#dt-comment .gc-seg--icons button { width: 22px; height: 20px; padding: 0; display: grid; place-items: center; }
+#dt-comment .gc-empty { margin: 0; color: var(--dt-text-4); font-size: 11px; }
+#dt-comment .gc-title { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--dt-text-4); margin-bottom: -4px; }
+#dt-comment .gc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+#dt-comment .gc-list li { display: flex; gap: 4px; align-items: center; }
+#dt-comment .gc-item { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; text-align: left; background: var(--dt-field); padding: 9px 8px; }
+#dt-comment .gc-el { flex: none; color: var(--dt-text-4); font-size: 11px; }
+#dt-comment .gc-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#dt-comment .gc-tag-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
+#dt-comment .gc-x { background: none; color: var(--dt-text-3); padding: 4px 6px; }
+#dt-comment .gc-clear { justify-self: start; background: none; padding: 0; color: var(--dt-danger); font-size: 11px; }
+#dt-comment .gc-actions { display: flex; gap: 6px; }
+#dt-comment .gc-primary { margin-left: auto; background: var(--dt-inverse); color: var(--dt-inverse-text); font-weight: 600; }
+#dt-comment .gc-status { margin: 0; padding: 0 12px 12px; color: var(--dt-success); font-size: 11px; }
+#dt-comment .gc-status--error { color: var(--dt-danger); }
+#dt-comment .gc-undo { margin-left: 8px; padding: 0; background: none; color: var(--dt-text); text-decoration: underline; font-size: 11px; }
 #dt-comment .gc-stage { position: fixed; inset: 0; z-index: 2147482990; background: #0d0d0df2; }
 #dt-comment .gc-frame { position: absolute; overflow: hidden; background: #fff; box-shadow: 0 0 0 1px var(--dt-line), 0 20px 60px #000a; }
 #dt-comment .gc-frame iframe { border: 0; display: block; transform-origin: 0 0; }
-#dt-comment .gc-pin--other { background: var(--dt-text-4) !important; opacity: .7; }
-#dt-comment .gc-bp { flex: 1; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--dt-text); }
-#dt-comment .gc-bp i { width: 6px; height: 6px; border-radius: 50%; background: var(--dt-change); }
-#dt-comment .gc-filter, #dt-comment .gc-scope { display: inline-flex; gap: 2px; padding: 2px; background: var(--dt-inset); border: 1px solid var(--dt-line); border-radius: 6px; }
-#dt-comment .gc-filter { margin: 8px 12px 0; }
-#dt-comment .gc-filter button, #dt-comment .gc-scope button { border: 0; background: none; color: var(--dt-text-3); padding: 2px 8px; font-size: 11px; border-radius: 4px; }
-#dt-comment .gc-filter button.on, #dt-comment .gc-scope button.on { background: var(--dt-active); color: var(--dt-text); }
-#dt-comment .gc-box-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-#dt-comment .gc-tag { font-style: normal; font-size: 10px; padding: 0 5px; margin-right: 6px; border-radius: 999px; background: var(--dt-active); color: var(--dt-text-3); }
-#dt-comment .gc-tag--here { background: var(--dt-change-soft); color: var(--dt-change); }
-#dt-comment .gc-pin { position: fixed; z-index: 2147483000; width: 22px; height: 22px; padding: 0; border-radius: 50%; background: var(--dt-change); border: 2px solid #fff; color: #fff; font-size: 11px; font-weight: 700; box-shadow: 0 2px 8px #0006; }
-#dt-comment .gc-box { position: fixed; z-index: 2147483002; display: grid; gap: 6px; padding: 8px; background: var(--dt-panel); color: var(--dt-text); border: 1px solid var(--dt-line); border-radius: 10px; box-shadow: 0 12px 40px #0008; }
-#dt-comment .gc-chip { justify-self: start; display: inline-flex; gap: 6px; align-items: center; padding: 1px 6px; border-radius: 4px; background: var(--dt-active); border: 1px solid var(--dt-line); font-size: 11px; }
-#dt-comment .gc-chip span { color: var(--dt-text-3); font-size: 10px; }
-#dt-comment .gc-close { position: absolute; top: -9px; right: -9px; width: 22px; height: 22px; padding: 0; border-radius: 50%; background: var(--dt-chip-on); border: 1px solid #ffffff33; color: var(--dt-text); font-size: 14px; line-height: 1; display: grid; place-items: center; box-shadow: 0 2px 8px #0008; }
-#dt-comment .gc-close:hover { background: var(--dt-change); border-color: var(--dt-change); }
-#dt-comment .gc-input { display: grid; gap: 4px; padding: 6px 8px; background: var(--dt-inset); border: 1px solid var(--dt-line); border-radius: 6px; cursor: text; }
-#dt-comment .gc-input:focus-within { border-color: var(--dt-change); }
+#dt-comment .gc-pin { position: fixed; z-index: 2147483000; width: 22px; height: 22px; padding: 0; border-radius: 50%; background: var(--dt-change); border: 2px solid #fff; color: var(--dt-inverse-text); font-size: 11px; font-weight: 700; box-shadow: 0 2px 8px #0006; }
+#dt-comment .gc-pin--other { background: var(--dt-text-4); color: #fff; opacity: .7; }
+#dt-comment .gc-box { position: fixed; z-index: 2147483002; display: grid; gap: 8px; padding: 8px; background: var(--dt-panel); color: var(--dt-text); border: 1px solid var(--dt-line); border-radius: 10px; box-shadow: var(--dt-shadow); }
+#dt-comment .gc-close { position: absolute; top: -9px; right: -9px; width: 20px; height: 20px; padding: 0; border-radius: 50%; background: var(--dt-inverse); color: var(--dt-inverse-text); font-size: 13px; line-height: 1; display: grid; place-items: center; box-shadow: 0 2px 8px #0008; }
+#dt-comment .gc-input { display: grid; gap: 6px; padding: 8px; background: var(--dt-field); border: 1px solid var(--dt-hover); border-radius: 6px; cursor: text; }
+#dt-comment .gc-input:focus-within { border-color: var(--dt-line); }
 #dt-comment .gc-chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-#dt-comment .gc-box textarea { width: 100%; resize: none; background: none; color: var(--dt-text); border: 0; padding: 0; outline: 0; }
-#dt-comment .gc-foot { display: flex; align-items: center; gap: 8px; font-size: 10px; color: var(--dt-text-4); }
-#dt-comment .gc-foot > span { flex: 1; text-align: right; font-size: 10px; color: var(--dt-text-4); }
-#dt-comment .gc-link { border: 0; background: none; color: var(--dt-danger); padding: 0; font-size: 11px; }
-#dt-comment .gc-send { width: 22px; height: 22px; padding: 0; border-radius: 50%; background: var(--dt-inverse); border-color: var(--dt-inverse); color: var(--dt-inverse-text); font-weight: 700; }
+#dt-comment .gc-chip { padding: 1px 6px; border-radius: 4px; background: var(--dt-change); color: var(--dt-inverse-text); font-size: 11px; font-weight: 500; }
+#dt-comment .gc-tag-btn { padding: 1px 6px; border-radius: 4px; background: var(--dt-chip-on); color: var(--dt-text-3); font-size: 11px; }
+#dt-comment .gc-tag-btn.is-on { color: var(--dt-inverse-text); }
+#dt-comment .gc-tag--animation { background: var(--dt-tag-animation) !important; }
+#dt-comment .gc-tag--spacing { background: var(--dt-tag-spacing) !important; }
+#dt-comment .gc-tag--size { background: var(--dt-tag-sizing) !important; }
+#dt-comment .gc-box textarea { width: 100%; resize: none; background: none; color: var(--dt-text); border: 0; padding: 0; outline: 0; font-size: 13px; }
+#dt-comment .gc-box textarea::placeholder { color: var(--dt-text-4); }
+#dt-comment .gc-foot { display: flex; align-items: center; gap: 8px; }
+#dt-comment .gc-where { display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px; border-radius: 4px; background: var(--dt-chip); font-size: 10px; font-weight: 500; }
+#dt-comment .gc-where i { width: 5px; height: 5px; border-radius: 50%; background: var(--dt-change); }
+#dt-comment .gc-kbd { margin-left: auto; font-size: 10px; color: var(--dt-text-4); }
+#dt-comment .gc-link { background: none; color: var(--dt-danger); padding: 0; font-size: 11px; }
+#dt-comment .gc-send { width: 22px; height: 22px; padding: 0; border-radius: 50%; background: var(--dt-inverse); color: var(--dt-inverse-text); font-weight: 700; }
 `
