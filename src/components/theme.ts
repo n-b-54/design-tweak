@@ -45,4 +45,23 @@ export const THEME_CSS = `
   --dt-success: #2cb75c;
   --dt-shadow: 0 12px 40px rgb(0 0 0 / .53);
 }
+
+/* panels in and out (presence.ts). Individual translate/scale so the elements' own
+   transforms (the top bar's centring) and drag offsets are left alone. The enter animation
+   must not fill forwards: while it applies, the panel becomes the containing block for its
+   position: fixed dropdown menus and they open off screen. */
+:is(#dt-comment, #dt-tweak) .dt-enter { animation: dt-in .26s cubic-bezier(.22, 1, .36, 1) backwards; }
+:is(#dt-comment, #dt-tweak) .dt-leave { animation: dt-out .16s ease-in both; pointer-events: none; }
+#dt-tweak .vp-bar.dt-enter { animation-name: dt-in-bar; }
+#dt-tweak .vp-bar.dt-leave { animation-name: dt-out-bar; }
+@keyframes dt-in { from { opacity: 0; translate: 0 10px; scale: .98; } }
+@keyframes dt-out { to { opacity: 0; translate: 0 10px; scale: .98; } }
+@keyframes dt-in-bar { from { opacity: 0; scale: .96; } }
+@keyframes dt-out-bar { to { opacity: 0; scale: .96; } }
+/* minimise / expand (useSizeMorph): clip, and keep content at its final width */
+:is(#dt-comment, #dt-tweak) .dt-morph { overflow: hidden !important; }
+:is(#dt-comment, #dt-tweak) .dt-morph > :not(header) { min-width: var(--dt-inner); }
+@media (prefers-reduced-motion: reduce) {
+  :is(#dt-comment, #dt-tweak) :is(.dt-enter, .dt-leave) { animation-duration: 1ms; }
+}
 `

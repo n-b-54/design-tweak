@@ -31,6 +31,8 @@ import {
 } from './TweakViewport'
 import {breakpointGuide, config, describeWidth, hasPrefix, stripPrefix} from '../config'
 import {Chevron} from './icons'
+import {Dropdown, type DropdownOption} from './Dropdown'
+import {usePresence, useSizeMorph} from './presence'
 import {THEME_CSS} from './theme'
 
 /** review password for sending from a staging site (same key as the Comment tool) */
@@ -604,7 +606,7 @@ function TweakOverlay({
   onCounts,
 }: TweakOverlayProps) {
   const [tab, setTab] = useState<'canvas' | 'changes'>('canvas')
-  // Tweak and Tokens are separate launcher toggles that share the top bar; either opens it
+  // the Tweaks and Tokens panels share the top bar; either opens it
   const open = tweaks || tokensOpen
 
   // lets other dev tools (Comments) hide their button while Tweak is open
@@ -615,7 +617,10 @@ function TweakOverlay({
 
   const [elMin, setElMin] = useState(false)
   const [tokMin, setTokMin] = useState(false)
-  // picking elements on the page only while the Elements panel is open
+  const barIn = usePresence(open)
+  const tweaksIn = usePresence(tweaks)
+  const tweaksRef = useSizeMorph<HTMLElement>(elMin)
+  // picking elements on the page only while the Tweaks panel is open
   const active = tweaks && !elMin
   const vp = useViewportState(open)
   const [hoverRect, setHoverRect] = useState<DOMRect | null>(null)
@@ -885,10 +890,10 @@ function TweakOverlay({
     return () => clearTimeout(t)
   }, [])
   useEffect(() => {
-    if (restored) localStorage.setItem(STORAGE_KEY, JSON.stringify(changes))
-    if (restored) localStorage.setItem(NOTES_KEY, JSON.stringify(notes))
+    if (!restored) return
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(changes))
+    localStorage.setItem(NOTES_KEY, JSON.stringify(notes))
   }, [changes, notes, restored])
-
   // apply changes as breakpoint-scoped CSS, in the window and the preview frame;
   // re-tag elements whenever the DOM changes (client navigation, React re-renders)
   useEffect(() => {
@@ -1340,6 +1345,33 @@ function TweakOverlay({
     </div>
   )
 
+  /** "Apply to": just this element, or every element with one of its classes. */
+  const scopePicker = (el: HTMLElement) => {
+    const own = Array.from(el.classList).filter((c) => hasPrefix(c))
+    if (!own.length) return null
+    return (
+      <div className="gt-ctl gt-scope">
+        <span>Apply to</span>
+        <Dropdown
+          value={scope}
+          empty="Only this one"
+          groups={[
+            {options: [{value: 'one', name: 'Only this one'}]},
+            {
+              label: 'Every element with the class',
+              options: own.map((c) => ({
+                value: c,
+                name: `All .${stripPrefix(c)}`,
+                hint: String(el.ownerDocument.querySelectorAll(`.${CSS.escape(c)}`).length),
+              })),
+            },
+          ]}
+          onChange={setScope}
+        />
+      </div>
+    )
+  }
+
   const box = (r: DOMRect, color: string, dashed = false) => ({
     position: 'fixed' as const,
     left: r.left,
@@ -1356,12 +1388,12 @@ function TweakOverlay({
     <ViewportProvider value={vp}>
       <div ref={rootRef} id="dt-tweak" data-lenis-prevent>
         <style>{THEME_CSS + CSS_TEXT + TOKEN_PANEL_CSS + VIEWPORT_CSS}</style>
-        {open && (
-          <>
-            <BreakpointBar marked={changedModes}>{outbox}</BreakpointBar>
-            <PreviewStage insetLeft={16} insetRight={16} />
-          </>
+        {barIn.mounted && (
+          <BreakpointBar marked={changedModes} className={barIn.cls}>
+            {outbox}
+          </BreakpointBar>
         )}
+        {open && <PreviewStage insetLeft={16} insetRight={16} />}
         <TokenPanel
           key={tokensKey}
           show={tokensOpen}
@@ -1395,7 +1427,8 @@ function TweakOverlay({
               </button>
             )
           })}
-        {active &&
+        {tweaks &&
+          !elMin &&
           selected &&
           bands.map((b, i) => (
             <div
@@ -1416,8 +1449,12 @@ function TweakOverlay({
             </div>
           ))}
 
-        {tweaks && (
-          <aside className={elMin ? 'gt-panel gt-panel--min' : 'gt-panel'} style={drag.style}>
+        {tweaksIn.mounted && (
+          <aside
+            ref={tweaksRef}
+            className={`gt-panel ${tweaksIn.cls}${elMin ? ' gt-panel--min' : ''}`}
+            style={drag.style}
+          >
             <header
               className="gt-head"
               onPointerDown={drag.onPointerDown}
@@ -1543,29 +1580,7 @@ function TweakOverlay({
                           if (!goClasses.length) return null
                           return (
                             <>
-                              <div className="gt-ctl gt-scope">
-                                <span>Apply to</span>
-                                <Dropdown
-                                  value={scope}
-                                  empty="Only this one"
-                                  groups={[
-                                    {options: [{value: 'one', name: 'Only this one'}]},
-                                    {
-                                      label: 'Every element with the class',
-                                      options: goClasses.map((c) => ({
-                                        value: c,
-                                        name: `All .${stripPrefix(c)}`,
-                                        hint: String(
-                                          selected.ownerDocument.querySelectorAll(
-                                            `.${CSS.escape(c)}`,
-                                          ).length,
-                                        ),
-                                      })),
-                                    },
-                                  ]}
-                                  onChange={setScope}
-                                />
-                              </div>
+                              {scopePicker(selected)}
                               {scope !== 'one' && ownChanges.length > 0 && (
                                 <div className="gt-promote">
                                   <span>
@@ -1723,128 +1738,9 @@ function TweakOverlay({
             )}
           </aside>
         )}
+
       </div>
     </ViewportProvider>
-  )
-}
-
-/* ---------- dropdown ---------- */
-
-type DropdownOption = {value: string; name: string; hint?: string}
-
-/**
- * Token picker: groups (SPACE, …), each option "name  px", the current one highlighted, and
- * "Was …" under the list once the value has been changed.
- */
-function Dropdown({
-  value,
-  empty,
-  display,
-  was = null,
-  groups,
-  onChange,
-}: {
-  value: string
-  /** shown when the value is not one of the options */
-  empty: string
-  /** button text for an option (default: its name) */
-  display?: (o: DropdownOption) => string
-  /** the value before the change, or null when unchanged */
-  was?: string | null
-  groups: {label?: string; options: DropdownOption[]}[]
-  onChange: (value: string) => void
-}) {
-  const [box, setBox] = useState<{left: number; top: number; maxH: number} | null>(null)
-  const btn = useRef<HTMLButtonElement>(null)
-  const list = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!box) return
-    const close = (e: Event) => {
-      const t = e.target
-      if (t instanceof Node && (list.current?.contains(t) || btn.current?.contains(t))) return
-      setBox(null)
-      // a click on the page that closes the menu only closes it: don't pick an element too
-      if (
-        e.type === 'pointerdown' &&
-        t instanceof Node &&
-        !btn.current?.closest('#dt-tweak')?.contains(t)
-      ) {
-        const swallow = (ev: Event) => (ev.preventDefault(), ev.stopPropagation())
-        window.addEventListener('click', swallow, {capture: true, once: true})
-        setTimeout(() => window.removeEventListener('click', swallow, true), 500)
-      }
-    }
-    // Esc closes just the menu (not the selection): catch it before the page handlers
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.stopPropagation()
-      setBox(null)
-    }
-    document.addEventListener('pointerdown', close, true)
-    window.addEventListener('keydown', key, true)
-    // centre the current option without scrolling anything else
-    const m = list.current
-    const on = m?.querySelector<HTMLElement>('.on')
-    if (m && on) m.scrollTop = on.offsetTop - m.clientHeight / 2 + on.offsetHeight / 2
-    return () => {
-      document.removeEventListener('pointerdown', close, true)
-      window.removeEventListener('keydown', key, true)
-    }
-  }, [box])
-  const current = groups.flatMap((g) => g.options).find((o) => o.value === value)
-  const toggle = (e: React.MouseEvent) => {
-    e.preventDefault()
-    if (box) return setBox(null)
-    const r = btn.current!.getBoundingClientRect()
-    const W = 200
-    const below = window.innerHeight - r.bottom - 12
-    const above = r.top - 12
-    const down = below >= 240 || below >= above
-    const maxH = Math.min(360, down ? below : above)
-    const top = down ? r.bottom + 4 : r.top - 4 - maxH
-    setBox({left: Math.min(r.right - W, window.innerWidth - W - 8), top: Math.max(8, top), maxH})
-  }
-  return (
-    <>
-      <button ref={btn} type="button" className="gt-select" onClick={toggle} aria-expanded={!!box}>
-        <span>{current ? (display ? display(current) : current.name) : empty}</span>
-        <Chevron />
-      </button>
-      {box && (
-        <div
-          ref={list}
-          className="gt-menu"
-          style={{left: box.left, top: box.top, maxHeight: box.maxH}}
-          role="listbox"
-        >
-          {groups.map((g, i) => (
-            <div key={g.label ?? i}>
-              {i > 0 && <hr />}
-              {g.label && <div className="gt-menu-group">{g.label}</div>}
-              {g.options.map((o) => (
-                <button
-                  key={o.value}
-                  type="button"
-                  role="option"
-                  aria-selected={o.value === value}
-                  className={o.value === value ? 'on' : ''}
-                  onClick={() => (onChange(o.value), setBox(null))}
-                >
-                  <span>{o.name}</span>
-                  {o.hint && <em>{o.hint}</em>}
-                </button>
-              ))}
-            </div>
-          ))}
-          {was && (
-            <>
-              <hr />
-              <div className="gt-menu-was">Was: {was}</div>
-            </>
-          )}
-        </div>
-      )}
-    </>
   )
 }
 
@@ -1940,7 +1836,9 @@ html.dt-tweaking #dt-tweak :is(.gt-head, .vp-bar) { cursor: grab !important; }
 #dt-tweak .gt-panel { position: fixed; right: 16px; bottom: 56px; width: 320px; max-height: calc(100vh - 128px); overflow: auto; z-index: 2147483001; background: var(--dt-panel); color: var(--dt-text); border: 1px solid var(--dt-border); border-radius: 10px; box-shadow: var(--dt-shadow); }
 #dt-tweak .gt-head { display: flex; align-items: center; gap: 4px; padding: 6px 12px; border-bottom: 1px solid var(--dt-border); }
 #dt-tweak .gt-head > strong { margin-right: auto; padding: 2px 8px; font-size: 11px; font-weight: 600; }
-#dt-tweak .gt-panel--min { overflow: hidden; }
+/* minimised: shrink to the header (title + two buttons) */
+#dt-tweak .gt-panel--min { width: 156px; overflow: hidden; }
+#dt-tweak .gt-head > strong { white-space: nowrap; }
 #dt-tweak .gt-panel--min .gt-head { border-bottom: 0; }
 html #dt-tweak .gt-min-btn { cursor: pointer !important; width: 20px; height: 20px; padding: 0; display: grid; place-items: center; background: var(--dt-min); color: #b4b4b4; border-radius: 6px; font-size: 13px; line-height: 1; }
 html #dt-tweak .gt-close-btn { background: var(--dt-close); color: #d8d8d8; }
@@ -2009,6 +1907,7 @@ html #dt-tweak .gt-close-btn { background: var(--dt-close); color: #d8d8d8; }
 
 /* footer */
 #dt-tweak .gt-actions { display: flex; gap: 4px; }
+#dt-tweak .gt-actions > button { flex: none; white-space: nowrap; }
 #dt-tweak .gt-primary { margin-left: auto; background: var(--dt-inverse); color: var(--dt-inverse-text); font-weight: 500; }
 #dt-tweak .gt-status { margin: -12px 0 0; color: var(--dt-success); font-size: 10px; }
 #dt-tweak .gt-status--error { color: var(--dt-danger); }
@@ -2016,7 +1915,7 @@ html #dt-tweak .gt-close-btn { background: var(--dt-close); color: #d8d8d8; }
 
 /* top bar outbox */
 #dt-tweak .vp-actions { position: relative; display: flex; align-items: center; gap: 8px; }
-#dt-tweak .vp-actions > button { color: var(--dt-text-btn); }
+#dt-tweak .vp-actions > button { flex: none; white-space: nowrap; color: var(--dt-text-btn); }
 #dt-tweak .vp-actions > .vp-clear { color: var(--dt-danger); background: var(--dt-danger-soft); }
 #dt-tweak .vp-actions > .gt-primary { margin: 0; color: var(--dt-inverse-text); }
 #dt-tweak .vp-actions > .vp-close { width: 20px; height: 20px; padding: 0; display: grid; place-items: center; background: var(--dt-close); color: #d8d8d8; font-size: 9px; }

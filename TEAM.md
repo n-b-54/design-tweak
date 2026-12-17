@@ -7,8 +7,8 @@ markdown file, and a developer's coding agent turns it into code changes.
 
 1. Open the staging site. The design bar is at the bottom right.
 2. **Comment**: click any element and write what should change.
-   **Tweak**: click an element and pick a different spacing, type or layout token.
-   **Tokens**: change a token's value (it updates everywhere it is used).
+   **Tweak** opens two panels. Tweaks: click an element and pick a different spacing, type or
+   layout token. Tokens: change a token's value (it updates everywhere it is used).
 3. Use the breakpoint icons at the top to check and change Mobile, Tablet and Desktop separately.
 4. Press **Send**. The first time, enter the review password you were given.
 

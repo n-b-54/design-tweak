@@ -6,6 +6,7 @@ staging site:
 - **Tweak**: click any element and swap its spacing, type or layout for an existing token. The
   change shows live (inline styles only), and you can preview it at each breakpoint.
 - **Tokens panel**: edit the token values themselves for each breakpoint, including fluid tokens.
+  The Tweak button opens it next to the Tweaks panel.
 - **Comments**: pin free-form comments to elements.
 
 **Send** saves the batch as a markdown file in `.comments/inbox/`, written for a coding agent to

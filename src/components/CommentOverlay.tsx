@@ -13,6 +13,7 @@ import {useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore}
 
 import {MODES, config, currentMode, hasPrefix, modeMeta, stripPrefix} from '../config'
 import {DeviceIcon} from './icons'
+import {usePresence, useSizeMorph} from './presence'
 import {THEME_CSS} from './theme'
 
 type Note = {
@@ -244,6 +245,7 @@ export default function CommentOverlay(props: CommentOverlayProps) {
 function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
   const setOpen = onOpenChange
   const openTool = () => onOpenChange(true)
+  const panelIn = usePresence(open)
   const [notes, setNotes] = useState<Note[]>(load)
   useEffect(() => onCount?.(notes.length), [notes.length, onCount])
   const [hover, setHover] = useState<{el: Element; r: DOMRect} | null>(null)
@@ -255,6 +257,7 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
     [],
   )
   const [listMin, setListMin] = useState(false)
+  const panelRef = useSizeMorph<HTMLElement>(listMin)
   // panel position once dragged (null = default bottom-right corner)
   const [panelPos, setPanelPos] = useState<{x: number; y: number} | null>(null)
   const dragRef = useRef<{dx: number; dy: number} | null>(null)
@@ -707,9 +710,10 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
         </div>
       )}
 
-      {open && (
+      {panelIn.mounted && (
         <aside
-          className={listMin ? 'gc-panel gc-panel--min' : 'gc-panel'}
+          ref={panelRef}
+          className={`gc-panel ${panelIn.cls}${listMin ? ' gc-panel--min' : ''}`}
           style={
             panelPos
               ? {left: panelPos.x, top: panelPos.y, right: 'auto', bottom: 'auto'}
@@ -898,6 +902,8 @@ html.gc-picking #dt-comment#dt-comment .gc-drag { cursor: grab !important; }
 #dt-comment .gc-panel { position: fixed; right: 16px; bottom: 56px; width: 320px; max-height: calc(100vh - 72px); overflow: auto; z-index: 2147483001; background: var(--dt-panel); color: var(--dt-text); border: 1px solid var(--dt-border); border-radius: 10px; box-shadow: var(--dt-shadow); }
 #dt-comment .gc-panel header { display: flex; align-items: center; gap: 4px; padding: 6px 12px; border-bottom: 1px solid var(--dt-border); }
 #dt-comment .gc-panel header strong { margin-right: auto; padding: 2px 8px; font-size: 11px; font-weight: 600; }
+#dt-comment .gc-panel--min { width: 156px; overflow: hidden; }
+#dt-comment .gc-panel header strong { white-space: nowrap; }
 #dt-comment .gc-panel--min header { border-bottom: 0; }
 #dt-comment .gc-icon { width: 20px; height: 20px; padding: 0; display: grid; place-items: center; background: var(--dt-close); color: #d8d8d8; border-radius: 6px; font-size: 13px; line-height: 1; }
 #dt-comment .gc-icon:first-of-type { background: var(--dt-min); color: #b4b4b4; }

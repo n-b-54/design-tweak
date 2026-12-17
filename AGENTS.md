@@ -6,7 +6,7 @@ Extracted from good-one-studio (2026-12-10); `examples/good-one.config.ts` repro
 ## Layout
 
 - `src/config.ts`: all project-specific settings (breakpoints, class prefix, endpoints, agent notes). The components read it through `config()`, `MODES` and `SNAP_WIDTH`. `configure()` mutates those in place, and `<DesignTools>` calls it on render.
-- `src/components/`: `TweakOverlay` (+ `TweakViewport` breakpoint bar/preview frame, `TokenPanel`) and `CommentOverlay`. Keep the tool's own ids, classes and storage keys under the `dt-` prefix.
+- `src/components/`: `TweakOverlay` (+ `TweakViewport` breakpoint bar/preview frame, `TokenPanel`) and `CommentOverlay`. The launcher is Comment · Tweak (opens the Tweaks and Tokens panels); one tool is open at a time. Keep the tool's own ids, classes and storage keys under the `dt-` prefix.
 - `src/detect.ts`: breakpoints when the config has none (page `@media` widths + `tokens.json` mode names). `<DesignTools>` waits for it before rendering.
 - `src/DesignTools.tsx` / `src/index.ts`: client entry (`design-tweak`). tsup adds `'use client'`.
 - `src/define.ts`: `design-tweak/config`. Server-safe, so never import client code here.

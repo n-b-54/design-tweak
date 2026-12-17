@@ -15,6 +15,7 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 
 import {Chevron} from './icons'
+import {usePresence, useSizeMorph} from './presence'
 import {
   BreakpointIcons,
   MODES,
@@ -168,7 +169,8 @@ function Num({
         if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
         e.preventDefault()
         const step = e.shiftKey ? 10 : 1
-        const n = Math.round(((value ?? 0) + (e.key === 'ArrowUp' ? step : -step)) * 10) / 10
+        const from = Number.isFinite(value) ? value! : parseFloat(text) || 0
+        const n = Math.round((from + (e.key === 'ArrowUp' ? step : -step)) * 10) / 10
         setText(String(n))
         onChange(n)
       }}
@@ -211,6 +213,8 @@ export default function TokenPanel({
   focus?: {label: string; els: Element[]} | null
 }) {
   const open = show && !minimized
+  const presence = usePresence(show)
+  const panelRef = useSizeMorph<HTMLElement>(minimized)
   const v = useViewport()
   const bp = v.bp
   const bpMeta = modeMeta(bp)
@@ -236,6 +240,11 @@ export default function TokenPanel({
     const res = await fetch(config().tokensEndpoint)
     const json = await res.json()
     if (!res.ok) return setError(json.error || 'Could not load tokens')
+    // fixed values may be written "40px" in tokens.json: the panel works in plain px numbers
+    for (const kind of ['containers', 'sizes'] as const)
+      for (const values of Object.values<Record<string, unknown>>(json[kind] ?? {}))
+        for (const [k, v] of Object.entries(values))
+          if (typeof v === 'string' && Number.isFinite(parseFloat(v))) values[k] = parseFloat(v)
     setData(json)
     setRange({
       minViewport: json.config.minViewport,
@@ -667,9 +676,10 @@ export default function TokenPanel({
     <>
       {previewCss && <style id="dt-token-preview">{previewCss}</style>}
 
-      {show && (
+      {presence.mounted && (
         <aside
-          className={minimized ? 'gt-panel tp-panel gt-panel--min' : 'gt-panel tp-panel'}
+          ref={panelRef}
+          className={`gt-panel tp-panel ${presence.cls}${minimized ? ' gt-panel--min' : ''}`}
           style={drag.style}
         >
           <header

@@ -132,10 +132,12 @@ export function BreakpointIcons({marked = []}: {marked?: string[]}) {
 export function BreakpointBar({
   children,
   marked = [],
+  className,
 }: {
   children?: React.ReactNode
   /** breakpoint keys that have unsent changes (shown with a blue dot) */
   marked?: string[]
+  className?: string
 }) {
   const v = useViewport()
   const [off, setOff] = useState({x: 0, y: 0})
@@ -156,7 +158,7 @@ export function BreakpointBar({
   }
   return (
     <div
-      className="vp-bar"
+      className={className ? `vp-bar ${className}` : 'vp-bar'}
       style={{translate: `${off.x}px ${off.y}px`}}
       onPointerDown={onPointerDown}
       onDoubleClick={(e) => {
