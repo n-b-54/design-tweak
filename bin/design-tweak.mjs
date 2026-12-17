@@ -54,9 +54,9 @@ function init() {
     .find((f) => existsSync(f))
 
   const root = repoRoot(dir)
-  const fromRoot = path.relative(root, dir).split(path.sep).join('/')
-  const tokensPath = (fromRoot ? `${fromRoot}/` : '') + 'tokens.json'
   const configFile = path.join(dir, 'design-tools.config.ts')
+  const tokensRoute = path.join(appDir, 'api/design-tools/tokens/route.ts')
+  const tokensFile = [dir, root].map((d) => path.join(d, 'tokens.json')).find((f) => existsSync(f))
   const out = []
 
   out.push(
@@ -65,15 +65,17 @@ function init() {
       `import {defineConfig} from 'design-tweak/config'
 
 /**
- * Design tools config. Breakpoints must match the site's CSS media queries (smallest first;
- * "max" is inclusive, the base breakpoint is the one styled without a media query).
+ * Design tools config. Everything is optional.
  */
 export default defineConfig({
-  breakpoints: [
-    {key: 'Mobile', label: 'Mobile', short: 'M', max: 767, snap: 390},
-    {key: 'Tablet', label: 'Tablet', short: 'T', max: 1279, snap: 834},
-    {key: 'Desktop', label: 'Desktop', short: 'D', max: null, snap: 1440, base: true},
-  ],
+  // Breakpoints are read from the page's @media rules (named after the tokens.json modes).
+  // Set them here only if that guess is wrong. Smallest first; "max" is inclusive; the base
+  // breakpoint is the one styled without a media query.
+  // breakpoints: [
+  //   {key: 'Mobile', label: 'Mobile', short: 'M', max: 767, snap: 390},
+  //   {key: 'Tablet', label: 'Tablet', short: 'T', max: 1279, snap: 834},
+  //   {key: 'Desktop', label: 'Desktop', short: 'D', max: null, snap: 1440, base: true},
+  // ],
   // class prefix of your own components, used to name elements (e.g. 'go-'); '' = any class
   classPrefix: '',
   agentNotes: {
@@ -99,15 +101,22 @@ export const {GET, POST} = createInboxHandler()
   )
   out.push(
     put(
-      path.join(appDir, 'api/design-tools/tokens/route.ts'),
-      `import {createTokensHandler} from 'design-tweak/server'
+      tokensRoute,
+      tokensFile
+        ? `import {createTokensHandler} from 'design-tweak/server'
 
-// Tokens panel data (dev only). Paths are relative to the repo root.
-export const {GET} = createTokensHandler({
-  tokens: '${tokensPath}',
-  // fluid: 'tokens.fluid.json',
-  // config: 'tokens/config.json',
-})
+import tokens from '${rel(path.dirname(tokensRoute), tokensFile)}'
+
+// Tokens panel data. Imported so it is bundled into the build and works on staging too.
+// Optional: fluid (tokens.fluid.json) and config ({minViewport, maxViewport}), imported the same way.
+export const {GET} = createTokensHandler({tokens})
+`
+        : `import {createTokensHandler} from 'design-tweak/server'
+
+// Tokens panel data. No tokens.json was found: import yours so it is bundled into the build,
+//   import tokens from '../../../../tokens.json'
+// shape: {containers: {<breakpoint>: {<token>: px}}, sizes: {<breakpoint>: {<token>: px}}}
+export const {GET} = createTokensHandler({tokens: 'tokens.json'})
 `,
       root,
     ),
@@ -143,12 +152,9 @@ export const {GET} = createTokensHandler({
       const lastImport = [...src.matchAll(/^import(?:[\s\S]*?from\s+|\s+)['"][^'"]+['"];?[ \t]*$/gm)].pop()
       const at = lastImport ? lastImport.index + lastImport[0].length + 1 : 0
       src = src.slice(0, at) + imports + src.slice(at)
-      src = src.replace(
-        /(\n?)(\s*)<\/body>/,
-        `$1$2  {process.env.NODE_ENV !== 'production' && <DesignTools config={designTools} />}\n$2</body>`,
-      )
+      src = src.replace(/(\n?)(\s*)<\/body>/, `$1$2  ${RENDER}\n$2</body>`)
       writeFileSync(layout, src)
-      out.push(`  update  ${path.relative(root, layout)} (renders <DesignTools /> in development)`)
+      out.push(`  update  ${path.relative(root, layout)} (renders <DesignTools /> in dev and on staging)`)
     }
   }
 
@@ -159,13 +165,17 @@ export const {GET} = createTokensHandler({
   import {DesignTools} from 'design-tweak'
   import designTools from '${rel(appDir, configFile).replace(/\.ts$/, '')}'
   ...
-  {process.env.NODE_ENV !== 'production' && <DesignTools config={designTools} />}
+  ${RENDER}
 `)
   console.log(`Next:
-  1. Set the breakpoints in ${path.relative(root, configFile)} to match your CSS.
-  2. Run the dev server, open the Tweak / Comment buttons, Send.
-  3. Ask your agent to "do the comments" (see .comments/README.md).`)
+  1. Run the dev server, open Comment / Tweak / Tokens in the bar at the bottom, Send.
+  2. Ask your agent to "do the comments" (see .comments/README.md).
+  3. Staging: set NEXT_PUBLIC_DESIGN_TOOLS=1 (at build time), COMMENTS_GITHUB_TOKEN,
+     COMMENTS_GITHUB_REPO and COMMENTS_PASSCODE on the host. See TEAM.md in design-tweak.`)
 }
+
+// on in development; on staging with NEXT_PUBLIC_DESIGN_TOOLS=1 (read at build time)
+const RENDER = `{(process.env.NODE_ENV !== 'production' || process.env.NEXT_PUBLIC_DESIGN_TOOLS === '1') && <DesignTools config={designTools} />}`
 
 const AGENT_README = `# Design comments
 

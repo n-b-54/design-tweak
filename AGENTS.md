@@ -7,6 +7,7 @@ Extracted from good-one-studio (2026-12-10); `examples/good-one.config.ts` repro
 
 - `src/config.ts`: all project-specific settings (breakpoints, class prefix, endpoints, agent notes). The components read it through `config()`, `MODES` and `SNAP_WIDTH`. `configure()` mutates those in place, and `<DesignTools>` calls it on render.
 - `src/components/`: `TweakOverlay` (+ `TweakViewport` breakpoint bar/preview frame, `TokenPanel`) and `CommentOverlay`. Keep the tool's own ids, classes and storage keys under the `dt-` prefix.
+- `src/detect.ts`: breakpoints when the config has none (page `@media` widths + `tokens.json` mode names). `<DesignTools>` waits for it before rendering.
 - `src/DesignTools.tsx` / `src/index.ts`: client entry (`design-tweak`). tsup adds `'use client'`.
 - `src/define.ts`: `design-tweak/config`. Server-safe, so never import client code here.
 - `src/server/`: `design-tweak/server`, which has `createInboxHandler` and `createTokensHandler` for Next route files.
@@ -17,4 +18,6 @@ Extracted from good-one-studio (2026-12-10); `examples/good-one.config.ts` repro
 - Nothing project-specific in the components: add a config field instead.
 - Config must stay plain serialisable data (it is passed from a server layout to a client component).
 - Check with `npm run type-check && npm run build`, then `npm pack` and try `init` + `next build` in a scratch Next app.
-- Not published or pushed anywhere yet: local only.
+- Server code: mark disk paths built from variables with `/*turbopackIgnore: true*/`, or Next traces the whole app into the server bundle.
+- Pushed to the private GitHub repo `n-b-54/design-tweak` (branch `ui-v2`); not published to npm. Installed from git, `prepare` builds `dist`.
+- `demo/` (gitignored) is a test app linked with `file:..`. Keep this folder out of Dropbox sync: it drops the native `.node` binaries from `node_modules`.

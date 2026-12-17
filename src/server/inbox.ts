@@ -108,8 +108,8 @@ export function createInboxHandler(options: InboxOptions = {}) {
 
     try {
       if (cfg.mode === 'local') {
-        await mkdir(path.join(root, INBOX), {recursive: true})
-        await writeFile(path.join(root, file), content)
+        await mkdir(path.join(/*turbopackIgnore: true*/ root, INBOX), {recursive: true})
+        await writeFile(path.join(/*turbopackIgnore: true*/ root, file), content)
       } else {
         await commitToGitHub(cfg.token!, cfg.repo!, cfg.branch, file, content, count)
       }

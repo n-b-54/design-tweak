@@ -1,11 +1,12 @@
 'use client'
 
-import {useCallback, useState} from 'react'
+import {useCallback, useEffect, useState} from 'react'
 
 import CommentOverlay from './components/CommentOverlay'
 import Launcher, {type Tool} from './components/Launcher'
 import TweakOverlay from './components/TweakOverlay'
-import {configure, type DesignToolsConfig} from './config'
+import {config as current, configure, type Breakpoint, type DesignToolsConfig} from './config'
+import {detectBreakpoints} from './detect'
 
 export type DesignToolsProps = {
   config?: DesignToolsConfig
@@ -21,9 +22,27 @@ const CLOSED: Record<Tool, boolean> = {comment: false, tweak: false, tokens: fal
  * Launcher + Comment / Tweak / Tokens overlays. Render once, at the end of <body> in the root
  * layout, and gate it yourself (e.g. only in development): this component always renders when
  * mounted. Tweak and Tokens can be open together (they share the top bar); Comments opens alone.
+ * Without config breakpoints, they are detected from the page (see detect.ts) before it shows.
  */
 export function DesignTools({config, tweak = true, comments = true}: DesignToolsProps) {
-  configure(config ?? {})
+  const fixed = !!config?.breakpoints?.length
+  const [detected, setDetected] = useState<Breakpoint[] | null | undefined>(undefined)
+  configure({...config, breakpoints: fixed ? config!.breakpoints : (detected ?? undefined)})
+  const tokensEndpoint = current().tokensEndpoint
+  useEffect(() => {
+    if (fixed) return
+    let live = true
+    detectBreakpoints(tokensEndpoint).then((b) => {
+      if (!live) return
+      // shown so a wrong guess can be copied into design-tools.config.ts and fixed there
+      console.info('design-tweak: breakpoints', b ?? 'defaults (none detected)')
+      setDetected(b)
+    })
+    return () => {
+      live = false
+    }
+  }, [fixed, tokensEndpoint])
+
   const [open, setOpen] = useState(CLOSED)
   const [counts, setCounts] = useState<Record<Tool, number>>({comment: 0, tweak: 0, tokens: 0})
 
@@ -40,6 +59,7 @@ export function DesignTools({config, tweak = true, comments = true}: DesignTools
   )
 
   const tools: Tool[] = [...(comments ? ['comment' as const] : []), ...(tweak ? ['tweak' as const, 'tokens' as const] : [])]
+  if (!fixed && detected === undefined) return null
   return (
     <>
       {tweak && (

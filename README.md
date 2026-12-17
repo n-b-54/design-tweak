@@ -11,10 +11,12 @@ staging site:
 **Send** saves the batch as a markdown file in `.comments/inbox/`, written for a coding agent to
 apply to the source. The tools never edit code themselves.
 
+Instructions for reviewers and developers, including staging setup: [TEAM.md](TEAM.md).
+
 ## Install into a project
 
 ```bash
-npm i -D /path/to/design-tweak        # local for now (or: npm pack, then npm i -D the .tgz)
+npm i -D git+https://github.com/n-b-54/design-tweak.git#ui-v2   # private: needs repo access
 npx design-tweak init                 # run in the Next.js app folder, or: npx design-tweak init frontend
 ```
 
@@ -22,10 +24,10 @@ npx design-tweak init                 # run in the Next.js app folder, or: npx d
 
 | File | What |
 | --- | --- |
-| `design-tools.config.ts` | breakpoints, class prefix, agent notes |
+| `design-tools.config.ts` | class prefix, agent notes, optional breakpoints |
 | `app/api/design-tools/route.ts` | inbox: `createInboxHandler()` |
-| `app/api/design-tools/tokens/route.ts` | Tokens panel data: `createTokensHandler({...})` |
-| `app/layout.tsx` | renders `<DesignTools config={...} />` in development |
+| `app/api/design-tools/tokens/route.ts` | Tokens panel data: `createTokensHandler({tokens})`, importing `tokens.json` |
+| `app/layout.tsx` | renders `<DesignTools config={...} />` in development, and when `NEXT_PUBLIC_DESIGN_TOOLS=1` |
 | `.comments/{inbox,done}/`, `.comments/README.md` | the inbox and the agent's instructions |
 | root `package.json` | `"comments": "design-tweak pull"` |
 
@@ -37,7 +39,7 @@ Then ask your agent to "do the comments".
 import {defineConfig} from 'design-tweak/config'
 
 export default defineConfig({
-  breakpoints: [/* smallest first: {key, label, short, max, snap, base?, inherits?} */],
+  breakpoints: [/* optional; smallest first: {key, label, short, max, snap, base?, inherits?} */],
   classPrefix: 'go-',            // names elements by your component classes
   endpoint: '/api/design-tools', // inbox route
   tokensEndpoint: '/api/design-tools/tokens',
@@ -48,17 +50,21 @@ export default defineConfig({
 
 See `examples/good-one.config.ts` for a full setup.
 
+Without `breakpoints`, they are detected in the browser: the widths come from the page's `@media`
+rules (the most used ones), the names and count from the modes in `tokens.json`. Desktop-first
+CSS (`max-width`) makes the widest the base breakpoint, mobile-first the narrowest. The result is
+logged as `design-tweak: breakpoints`; copy it into the config if it needs fixing.
+
 ## Sending from staging
 
 Set these on the deployed site:
 
+- `NEXT_PUBLIC_DESIGN_TOOLS=1` (at build time) so the layout renders the tools.
 - `COMMENTS_GITHUB_TOKEN` and `COMMENTS_GITHUB_REPO` (`owner/name`): each Send is committed to `COMMENTS_GITHUB_BRANCH` (default `comments`).
 - `COMMENTS_PASSCODE` (optional): a review password the tools ask for once.
 
-Then `npm run comments` pulls the new batches into `.comments/inbox/`.
-
-Render `<DesignTools />` on staging too, for example with
-`process.env.NEXT_PUBLIC_DESIGN_TOOLS === '1'` in the layout.
+Then `npm run comments` pulls the new batches into `.comments/inbox/`. The token how-to is in
+[TEAM.md](TEAM.md).
 
 ## Develop
 
