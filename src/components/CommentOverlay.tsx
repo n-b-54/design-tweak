@@ -351,7 +351,6 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
         text: d && !d.noteId ? d.text : '',
         scope: d && !d.noteId ? d.scope : 'bp',
       }))
-      setTimeout(() => textRef.current?.focus(), 0)
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
@@ -463,7 +462,6 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
       flash(
         `Made at ${n.breakpoint} (${rangeOf(n.breakpoint)}). Pick ${n.breakpoint} in the panel to see it there.`,
       )
-    setTimeout(() => textRef.current?.focus(), 0)
   }
 
   const remove = (id: string) => {
@@ -582,6 +580,16 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
   const listed = notes.filter((n) => !filter.length || n.tags?.some((t) => filter.includes(t)))
   const notesAt = (label: string) => notes.some((n) => n.scope !== 'all' && n.breakpoint === label)
 
+  // focus the textarea as soon as the comment box mounts or switches target
+  const boxReady = open && !!draft && !!boxPos
+  useEffect(() => {
+    if (!boxReady) return
+    const ta = textRef.current
+    if (!ta) return
+    ta.focus({preventScroll: true})
+    ta.setSelectionRange(ta.value.length, ta.value.length)
+  }, [boxReady, draft?.el, draft?.noteId])
+
   return (
     <div id={ROOT_ID}>
       <style>{THEME_CSS + CSS_TEXT}</style>
@@ -674,12 +682,8 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
               value={draft.text}
               onChange={(e) => setDraft({...draft, text: e.target.value})}
               onKeyDown={(e) => {
-                // ⌘↵ / Ctrl↵ saves; ↵ is a new line. Skip while an IME is composing.
-                if (
-                  e.key === 'Enter' &&
-                  (e.metaKey || e.ctrlKey) &&
-                  !e.nativeEvent.isComposing
-                ) {
+                // ↵ saves; ⇧↵ is a new line. Skip while an IME is composing.
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault()
                   if (draft.text.trim()) save()
                 }
@@ -696,14 +700,14 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
                 Delete
               </button>
             )}
-            <span className="gc-kbd" title="⌘↵ to save · ↵ new line · Esc to cancel">
-              ⌘↵
+            <span className="gc-kbd" title="↵ to save · ⇧↵ new line · Esc to cancel">
+              ↵
             </span>
             <button
               className="gc-send"
               disabled={!draft.text.trim()}
               onClick={save}
-              title="Save (⌘↵)"
+              title="Save (↵)"
               aria-label="Save"
             >
               ↑
