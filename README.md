@@ -46,7 +46,7 @@ import {defineConfig} from 'design-tweak/config'
 
 export default defineConfig({
   breakpoints: [/* optional; smallest first: {key, label, short, max, snap, base?, inherits?} */],
-  classPrefix: 'go-',            // names elements by your component classes
+  classPrefix: 'app-',           // names elements by your component classes
   endpoint: '/api/design-tools', // inbox route
   tokensEndpoint: '/api/design-tools/tokens',
   tokenGroups: {space: 'Space'}, // Tokens panel group labels, in order
@@ -54,7 +54,7 @@ export default defineConfig({
 })
 ```
 
-See `examples/good-one.config.ts` for a full setup.
+See [examples/full.config.ts](examples/full.config.ts) for a full setup.
 
 Without `breakpoints`, they are detected in the browser: the widths come from the page's `@media`
 rules (the most used ones), the names and count from the modes in `tokens.json`. Desktop-first

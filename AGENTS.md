@@ -1,7 +1,7 @@
 # design-tweak
 
 Package + CLI that adds the Tweak, Tokens and Comment overlays to a Next.js App Router project.
-Extracted from good-one-studio (2026-12-10); `examples/good-one.config.ts` reproduces that setup.
+`examples/full.config.ts` shows every config option with made-up values.
 
 ## Layout
 
