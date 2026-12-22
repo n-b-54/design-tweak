@@ -1,6 +1,6 @@
 {
   "name": "design-tweak",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Visual Tweak, Tokens and Comment tools for Next.js sites: change spacing and type on the live page, send the change list to a coding agent through the repo.",
   "license": "MIT",
   "type": "module",
