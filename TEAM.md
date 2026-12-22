@@ -19,12 +19,9 @@ No GitHub account is needed. Copy prompt and Download md are there if Send isn't
 1. Install and wire it in (run in the Next.js app folder):
 
    ```bash
-   npm i -D git+https://github.com/n-b-54/design-tweak.git#ui-v2
+   npm i -D n-b-54/design-tweak
    npx design-tweak init
    ```
-
-   You need read access to `n-b-54/design-tweak` and git signed in to GitHub
-   (`gh auth setup-git` does this).
 
 2. Run the dev server and open the bar. Breakpoints are read from your CSS `@media` rules and
    named after your `tokens.json` modes; the browser console shows what was detected
@@ -43,9 +40,8 @@ No GitHub account is needed. Copy prompt and Download md are there if Send isn't
 
    Never set `NEXT_PUBLIC_DESIGN_TOOLS` on the production site.
 
-4. The staging build has to install `design-tweak` too. While this repo is private, the host
-   needs read access to it; if it can't get that, install from a packed copy committed to the
-   project instead (`npm pack` here, then `npm i -D ./vendor/design-tweak-0.1.0.tgz` there).
+4. Commit the changed files, including `package.json` and the lockfile, and deploy. The staging
+   build installs `design-tweak` like any other package.
 
 ### The GitHub token
 

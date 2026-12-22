@@ -1,5 +1,12 @@
 # design-tweak
 
+```bash
+npm i -D n-b-54/design-tweak
+npx design-tweak init
+```
+
+Run both in your Next.js app folder, then start the dev server: the tools are at the bottom right.
+
 Visual design tools for Next.js (App Router) sites, run on the live page in development or on a
 staging site:
 
@@ -16,10 +23,8 @@ Instructions for reviewers and developers, including staging setup: [TEAM.md](TE
 
 ## Install into a project
 
-```bash
-npm i -D git+https://github.com/n-b-54/design-tweak.git#ui-v2   # private: needs repo access
-npx design-tweak init                 # run in the Next.js app folder, or: npx design-tweak init frontend
-```
+Needs Next.js 15 or later (App Router) and React 19. If the app is in a subfolder, pass it:
+`npx design-tweak init frontend`. To update later, run the `npm i` line again.
 
 `init` does the following, and skips any file that already exists:
 

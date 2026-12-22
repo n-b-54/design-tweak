@@ -19,5 +19,5 @@ Extracted from good-one-studio (2026-12-10); `examples/good-one.config.ts` repro
 - Config must stay plain serialisable data (it is passed from a server layout to a client component).
 - Check with `npm run type-check && npm run build`, then `npm pack` and try `init` + `next build` in a scratch Next app.
 - Server code: mark disk paths built from variables with `/*turbopackIgnore: true*/`, or Next traces the whole app into the server bundle.
-- Pushed to the private GitHub repo `n-b-54/design-tweak` (branch `ui-v2`); not published to npm. Installed from git, `prepare` builds `dist`.
+- Public GitHub repo `n-b-54/design-tweak`. People install from `main` (`npm i -D n-b-54/design-tweak`), so only merge working code there. `prepare` builds `dist` on install. Never commit secrets or client details.
 - `demo/` (gitignored) is a test app linked with `file:..`. Keep this folder out of Dropbox sync: it drops the native `.node` binaries from `node_modules`.
