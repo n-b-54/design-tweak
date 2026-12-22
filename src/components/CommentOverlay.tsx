@@ -1057,6 +1057,7 @@ html #dt-comment .gc-shield { position: absolute; inset: 0; cursor: ew-resize !i
 #dt-comment .gc-foot { display: flex; align-items: center; gap: 8px; }
 #dt-comment .gc-scope button { display: inline-flex; align-items: center; gap: 4px; }
 #dt-comment .gc-scope i { width: 6px; height: 6px; border-radius: 50%; background: var(--dt-change); flex: none; }
+#dt-comment .gc-scope button:not(.on) i { background: var(--dt-text-4); }
 #dt-comment .gc-kbd { margin-left: auto; font-size: 10px; color: var(--dt-text-4); }
 #dt-comment .gc-link { background: none; color: var(--dt-danger); padding: 0; font-size: 10px; }
 #dt-comment .gc-send { width: 18px; height: 18px; padding: 0; border-radius: 50%; background: var(--dt-inverse); color: var(--dt-inverse-text); font-size: 11px; font-weight: 700; line-height: 1; box-shadow: 0 1.6px 6.5px rgb(0 0 0 / .5); }
