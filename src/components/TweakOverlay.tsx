@@ -88,6 +88,8 @@ type Change = {
   /** 'one' = just this element (selector is a unique path); otherwise the class it applies to */
   scope?: 'one' | 'class'
   className?: string
+  /** inline element: width/height only apply once it is inline-block (preview and prompt say so) */
+  inlineBlock?: boolean
 }
 
 /** Selector a change targets: the unique element path, or every element with the class. */
@@ -115,7 +117,7 @@ function changesCss(changes: Change[], page: string) {
     .filter((c) => c.page === page)
     .map(
       (c) =>
-        `@media ${MODES.find((m) => m.key === c.bp)?.exact ?? 'all'}{[data-gt~="${c.id}"]{${c.property}:${c.css} !important}}`,
+        `@media ${MODES.find((m) => m.key === c.bp)?.exact ?? 'all'}{[data-gt~="${c.id}"]{${c.property}:${c.css} !important${c.inlineBlock ? ';display:inline-block !important' : ''}}}`,
     )
     .join('\n')
 }
@@ -168,6 +170,12 @@ const TOKEN_GROUP_LABELS: Record<TweakTokenGroup, string> = {
 const groupOf = (name: string) =>
   (Object.keys(TOKEN_GROUP_LABELS) as TweakTokenGroup[]).find((g) =>
     config().tweakTokens[g].some((p) => name.startsWith(p)),
+  )
+
+/** replaced elements take width/height even when inline (icons, images…) */
+const isReplaced = (el: Element) =>
+  ['svg', 'img', 'video', 'canvas', 'picture', 'input', 'textarea', 'select', 'object', 'embed', 'iframe'].includes(
+    el.tagName.toLowerCase(),
   )
 
 const isLayout = (cs: CSSStyleDeclaration) => /flex|grid/.test(cs.display)
@@ -245,10 +253,22 @@ const CONTROLS: Control[] = [
     ],
   },
   {
+    prop: 'width',
+    label: 'Width',
+    kind: 'token',
+    groups: ['space', 'container'],
+  },
+  {
+    prop: 'height',
+    label: 'Height',
+    kind: 'token',
+    groups: ['space', 'section'],
+  },
+  {
     prop: 'max-width',
     label: 'Max width',
     kind: 'token',
-    groups: ['container'],
+    groups: ['space', 'container'],
   },
   {
     // Line length in ch (ui/measure.ts, Heading): only on elements that have one
@@ -539,6 +559,7 @@ ${JSON.stringify(tokens.payload, null, 2)}
 For each change:
 - Find the CSS that styles this element (start from its classes; the block type tells you which component renders it).
 - Set the property to the change's "css" value (var(<token>) for spacing/type tokens; a plain ratio for line-height) in that rule, only at the change's breakpoint: ${breakpointGuide()}.
+- If a change has "inlineBlock": true, the element is inline so width/height would be ignored: also set display: inline-block in that rule.
 - "scope": "class" means the designer chose every element with that class (see "className"): change that class's rule so all of them update.
 - "scope": "one" (or missing) means only this element: if its class is shared, add a modifier class for this instance instead and say so.
 ${config().agentNotes.elements ? config().agentNotes.elements + '\n' : ''}- Do not add inline styles. Summarise what you changed per change id.
@@ -974,6 +995,10 @@ function TweakOverlay({
           token: isToken ? next : null,
         },
         css: isToken ? `var(${next})` : next,
+        inlineBlock:
+          ['width', 'height', 'max-width'].includes(prop) &&
+          !isReplaced(selected) &&
+          csOf(selected).display === 'inline',
       }
       setChanges((list) =>
         existing ? list.map((ch) => (ch.id === existing.id ? change : ch)) : [...list, change],
@@ -1289,7 +1314,8 @@ function TweakOverlay({
       className={`gt-ctl${pending ? ' gt-ctl--changed' : ''}${c.kind === 'token' && (token || pending?.to.token) ? ' gt-ctl--token' : ''}`}
     >
       <span>{c.label}</span>
-      {c.prop === 'flex-direction' ? (
+      <div className="gt-ctl-val">
+        {c.prop === 'flex-direction' ? (
         <span className="gt-toggle">
           {['row', 'column'].map((v) => (
             <button
@@ -1353,7 +1379,9 @@ function TweakOverlay({
                 ]
               : [],
           )}
-          onChange={(v) => apply(c.prop, v, true, {value: fmt(px), token})}
+          onChange={(v) =>
+            apply(c.prop, v, true, {value: Number.isFinite(px) ? fmt(px) : value, token})
+          }
         />
       ) : (
         <Dropdown
@@ -1371,6 +1399,18 @@ function TweakOverlay({
           onChange={(v) => apply(c.prop, v, false, {value, token: null})}
         />
       )}
+        {pending && (
+          <button
+            type="button"
+            className="gt-x"
+            onClick={() => undo(pending)}
+            title="Reset this change"
+            aria-label={`Reset ${c.label}`}
+          >
+            ×
+          </button>
+        )}
+      </div>
     </div>
   )
 
@@ -1548,7 +1588,7 @@ function TweakOverlay({
                       if (showAll || r.pending) return true
                       if (r.c.prop === 'display') return false
                       if (r.c.prop === 'font-size' || r.c.prop === 'line-height') return hasText
-                      if (r.c.prop === 'max-width') return r.value !== 'none'
+                      if (r.c.prop === 'max-width') return r.value !== 'none' || isReplaced(selected)
                       if (r.c.kind === 'token') return r.px > 0.5
                       return true
                     }
@@ -1662,6 +1702,8 @@ function TweakOverlay({
                           'flex-direction',
                           'align-items',
                           'justify-content',
+                          'width',
+                          'height',
                           'max-width',
                           '--measure',
                         ])}
@@ -1904,6 +1946,8 @@ html #dt-tweak .gt-close-btn { background: var(--dt-close); color: #d8d8d8; }
 
 /* controls: label 12 text-2, value field 151 wide */
 #dt-tweak .gt-ctl { display: grid; grid-template-columns: 1fr 151px; align-items: center; gap: 8px; min-height: 23px; }
+#dt-tweak .gt-ctl-val { display: flex; align-items: center; gap: 4px; min-width: 0; }
+#dt-tweak .gt-ctl-val > :first-child { flex: 1; min-width: 0; }
 #dt-tweak .gt-ctl > span { color: var(--dt-text-2); }
 #dt-tweak .gt-ctl--zero > span { color: var(--dt-text-4); }
 #dt-tweak select { width: 100%; appearance: none; background: var(--dt-hover) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%23a3a3a3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 4px center; color: var(--dt-text-3); border: 0; border-radius: 6px; padding: 6px 18px 6px 8px; font-size: 11px; line-height: 11px; }

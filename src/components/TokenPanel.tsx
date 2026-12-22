@@ -133,6 +133,15 @@ const cssNameFor = (kind: Kind, key: string) =>
 /** group labels in display order, from the project config (unlisted groups go last) */
 const groupLabels = () => config().tokenGroups ?? {}
 
+/** Folder for a token: `space.m`, `space/m` and `space-m` all go in "space" (config prefixes win). */
+function groupOf(key: string) {
+  if (/[./]/.test(key)) return key.split(/[./]/)[0]
+  const listed = Object.keys(groupLabels())
+    .filter((p) => key === p || key.startsWith(`${p}-`))
+    .sort((a, b) => b.length - a.length)[0]
+  return listed ?? key.split('-')[0]
+}
+
 /* ---------- small number input that tolerates half-typed values ---------- */
 
 function Num({
@@ -451,7 +460,7 @@ export default function TokenPanel({
     for (const key of Object.keys(data.containers[baseKey()] || {}))
       push('containers', {kind: 'containers', key, fluid: false})
     for (const key of Object.keys(data.sizes[baseKey()] || {}))
-      push(key.split('.')[0], {
+      push(groupOf(key), {
         kind: 'sizes',
         key,
         fluid: key in data.fluid.tokens,
@@ -460,7 +469,7 @@ export default function TokenPanel({
     return out.sort((a, b) => rank(a.id) - rank(b.id) || a.id.localeCompare(b.id))
   }, [data, query])
 
-  const shortName = (key: string) => key.split('.').slice(1).join('.') || key
+  const shortName = (key: string) => key.replace(/^[^./]*[./]/, '') || key
   const nameOf = (kind: Kind, key: string) => (kind === 'containers' ? key : shortName(key))
   const goTo = (mode: string) => v.setFrameW(mode === v.screenMode ? null : SNAP_WIDTH[mode])
 
@@ -545,6 +554,19 @@ export default function TokenPanel({
       .map((n) => byName.get(n))
       .filter((r): r is Row => !!r)
   }, [data, focus])
+
+  const isRowChanged = ({kind, key, fluid}: {kind: Kind; key: string; fluid: boolean}) => {
+    if (fluid) {
+      const s = stopsOf(key)
+      const saved = savedStops(key)
+      return MODES.some((m) => valueAt(s, SNAP_WIDTH[m.key]) !== valueAt(saved, SNAP_WIDTH[m.key]))
+    }
+    return MODES.some(
+      (m) =>
+        fixedEdits[kind][m.key]?.[key] != null &&
+        fixedEdits[kind][m.key][key] !== base(kind, m.key, key),
+    )
+  }
 
   /** M · T · D · L · W values under a token name; click one to jump to that breakpoint. */
   const summary = (valueFor: (mode: string) => string, changedAt: (mode: string) => boolean) => (
@@ -754,17 +776,25 @@ export default function TokenPanel({
 
                   {(!usedRows || showAllTokens) && (
                     <>
-                      {groups.map((g) => (
-                        <details key={g.id} className="tp-group">
-                          <summary>
-                            {g.label}
-                            <Chevron />
-                          </summary>
-                          {colHead}
-                          <div className="tp-rows">{g.rows.map(renderRow)}</div>
-                        </details>
-                      ))}
-                      <details className="tp-group">
+                      {groups.map((g) => {
+                        const changed = g.rows.some(isRowChanged)
+                        return (
+                          <details
+                            key={g.id}
+                            className={`tp-group${changed ? ' tp-group--changed' : ''}`}
+                          >
+                            <summary>
+                              {g.label}
+                              <Chevron />
+                            </summary>
+                            {colHead}
+                            <div className="tp-rows">{g.rows.map(renderRow)}</div>
+                          </details>
+                        )
+                      })}
+                      <details
+                        className={`tp-group${rangeChanged ? ' tp-group--changed' : ''}`}
+                      >
                         <summary
                           title={`Fluid tokens you haven't set per breakpoint scale between these two widths`}
                         >
@@ -805,6 +835,7 @@ export const TOKEN_PANEL_CSS = `
 #dt-tweak .tp-groups { display: grid; gap: 4px; }
 #dt-tweak .tp-group { background: var(--dt-field); border-radius: 6px; padding: 6px 4px 6px 8px; }
 #dt-tweak .tp-group summary { list-style: none; display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--dt-text-2); }
+#dt-tweak .tp-group--changed > summary { color: var(--dt-change); }
 #dt-tweak .tp-group summary::-webkit-details-marker { display: none; }
 #dt-tweak .tp-group summary svg { color: var(--dt-text-3); transition: transform .15s; }
 #dt-tweak .tp-group[open] summary { margin-bottom: 8px; }

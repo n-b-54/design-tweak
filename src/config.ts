@@ -49,7 +49,7 @@ export type DesignToolsConfig = {
   }
 }
 
-/** space / section: margin, padding, gap. type / typeOther: font-size. container: max-width. */
+/** space / section: margin, padding, gap, height. type / typeOther: font-size. container: width, max-width. */
 export type TweakTokenGroup = 'space' | 'section' | 'type' | 'typeOther' | 'container'
 
 export const DEFAULT_TWEAK_TOKENS: Record<TweakTokenGroup, string[]> = {

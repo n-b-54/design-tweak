@@ -15,6 +15,7 @@ import {MODES, config, currentMode, hasPrefix, modeMeta, stripPrefix} from '../c
 import {DeviceIcon} from './icons'
 import {copyText} from './clipboard'
 import {usePresence, useSizeMorph} from './presence'
+import {autoScope, namedBreakpoints, type Scope} from './scope'
 import {THEME_CSS} from './theme'
 
 type Note = {
@@ -28,8 +29,10 @@ type Note = {
   blockType: string | null
   viewport: number
   breakpoint: string
-  /** 'bp' = only at the breakpoint it was made at, 'all' = every breakpoint */
-  scope?: 'bp' | 'all'
+  /** 'bp' = only at some breakpoints (see `only`), 'all' = every breakpoint */
+  scope?: Scope
+  /** labels it applies to when scope is 'bp'; default: the breakpoint it was made at */
+  only?: string[]
   /** picked up from the wording, e.g. spacing, size, animation */
   tags?: string[]
   at: string
@@ -39,7 +42,10 @@ type Draft = {
   el: Element
   noteId: string | null
   text: string
-  scope: 'bp' | 'all'
+  /** scope set by clicking the chip (or saved before); null = follow the wording */
+  picked: Scope | null
+  /** breakpoints a saved comment already applies to */
+  only?: string[]
 }
 
 /* ---------- auto tags from the wording ---------- */
@@ -99,6 +105,18 @@ const SHOWN: {tag: string; label: string}[] = [
 const autoTags = (text: string) => TAGS.filter((t) => t.words.test(text)).map((t) => t.tag)
 /** Tags come only from the wording: the box shows them, nothing to switch on or off. */
 const tagsFor = (d: Draft) => autoTags(d.text)
+
+/** Breakpoint labels a saved comment applies to; null = all. */
+const targetsOf = (n: Note) => (n.scope === 'all' ? null : (n.only ?? [n.breakpoint]))
+const appliesAt = (n: Note, label: string) => targetsOf(n)?.includes(label) ?? true
+
+/** Scope of the comment being written: the clicked choice, else what the wording suggests. */
+function scopeFor(d: Draft, here: string): {scope: Scope; only?: string[]} {
+  const scope = d.picked ?? autoScope(d.text, tagsFor(d), bpOrder())
+  if (scope === 'all') return {scope, only: undefined}
+  const named = namedBreakpoints(d.text, bpOrder())
+  return {scope, only: named.length ? named : (d.only ?? [here])}
+}
 
 const STORE = 'dt-comment:notes'
 /** the last batch sent, kept for Undo */
@@ -180,24 +198,31 @@ function buildPrompt(notes: Note[]) {
   ]
   for (const [page, list] of byPage) {
     lines.push(`## Page ${page}`, '')
-    const all = list.filter((n) => n.scope === 'all')
-    const groups: [string, Note[]][] = [
-      ...(all.length ? [['All breakpoints', all] as [string, Note[]]] : []),
-      ...bpOrder().map(
-        (bp) =>
-          [
-            `${bp} only (${rangeOf(bp)})`,
-            list.filter((n) => n.scope !== 'all' && n.breakpoint === bp),
-          ] as [string, Note[]],
-      ).filter(([, l]) => l.length),
-    ]
-    for (const [heading, group] of groups) {
-      lines.push(`### ${heading}`, '')
-      if (heading !== 'All breakpoints')
-        lines.push(
-          `Apply these inside the ${heading.split(' ')[0]} breakpoint only; don't change other breakpoints.`,
-          '',
-        )
+    const all = list.filter((n) => !targetsOf(n))
+    if (all.length) {
+      lines.push(
+        '### All breakpoints',
+        '',
+        "Change the shared style, not one breakpoint's media query, and check the result at every breakpoint. If a comment is about a general style (hover, colour, a button's look), change the shared component or class so every instance matches, unless it says to change only this one.",
+        '',
+      )
+      for (const n of all) noteLines(lines, n)
+    }
+    // one group per set of breakpoints, smallest first
+    const groups = new Map<string, Note[]>()
+    for (const n of list) {
+      const key = targetsOf(n)?.join(' + ')
+      if (key) groups.set(key, [...(groups.get(key) ?? []), n])
+    }
+    const rank = (key: string) => bpOrder().indexOf(key.split(' + ')[0])
+    for (const [key, group] of [...groups].sort(([x], [y]) => rank(x) - rank(y))) {
+      const ranges = key.split(' + ').map(rangeOf).filter(Boolean).join(', ')
+      lines.push(
+        `### ${key} only${ranges ? ` (${ranges})` : ''}`,
+        '',
+        `Apply these at ${key} only; don't change other breakpoints.`,
+        '',
+      )
       for (const n of group) noteLines(lines, n)
     }
   }
@@ -371,7 +396,7 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
         el,
         noteId: null,
         text: d && !d.noteId ? d.text : '',
-        scope: d && !d.noteId ? d.scope : 'bp',
+        picked: d && !d.noteId ? d.picked : 'bp',
       }))
     }
     const onKey = (e: KeyboardEvent) => {
@@ -418,7 +443,7 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
               n: n.n,
               x: r.right,
               y: r.top,
-              here: n.scope === 'all' || n.breakpoint === bp,
+              here: appliesAt(n, bp),
             },
           ]
         }),
@@ -436,7 +461,7 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
       setNotes((ns) =>
         ns.map((n) =>
           n.id === draft.noteId
-            ? {...n, text: draft.text, scope: draft.scope, tags: tagsFor(draft)}
+            ? {...n, text: draft.text, ...scopeFor(draft, n.breakpoint), tags: tagsFor(draft)}
             : n,
         ),
       )
@@ -455,7 +480,7 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
           blockType: wrap?.dataset.block ?? null,
           viewport: viewW,
           breakpoint: breakpointOf(viewW),
-          scope: draft.scope,
+          ...scopeFor(draft, breakpointOf(viewW)),
           tags: tagsFor(draft),
           at: new Date().toISOString(),
         },
@@ -478,12 +503,12 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
       el,
       noteId: n.id,
       text: n.text,
-      scope: n.scope ?? 'bp',
+      picked: n.scope ?? 'bp',
+      only: n.only ?? [n.breakpoint],
     })
-    if (n.scope !== 'all' && n.breakpoint !== bp)
-      flash(
-        `Made at ${n.breakpoint} (${rangeOf(n.breakpoint)}). Pick ${n.breakpoint} in the panel to see it there.`,
-      )
+    const at = targetsOf(n)
+    if (at && !at.includes(bp))
+      flash(`Applies to ${at.join(', ')} only. Pick ${at[0]} in the panel to see it there.`)
   }
 
   const remove = (id: string) => {
@@ -616,7 +641,7 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
   // tags the comment text matches: the element chip and dot take the first one's colour
   const detected = draft ? SHOWN.filter((s) => tagsFor(draft).includes(s.tag)) : []
   const listed = notes.filter((n) => !filter.length || n.tags?.some((t) => filter.includes(t)))
-  const notesAt = (label: string) => notes.some((n) => n.scope !== 'all' && n.breakpoint === label)
+  const notesAt = (label: string) => notes.some((n) => targetsOf(n)?.includes(label))
 
   // focus the textarea as soon as the comment box mounts or switches target
   const boxReady = open && !!draft && !!boxPos
@@ -686,7 +711,7 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
             }}
             title={(() => {
               const n = notes.find((x) => x.id === p.id)
-              return n ? `${n.text}${p.here ? '' : ` (made at ${n.breakpoint})`}` : ''
+              return n ? `${n.text}${p.here ? '' : ` (${targetsOf(n)?.join(' + ')} only)`}` : ''
             })()}
           >
             {p.n}
@@ -733,10 +758,29 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
             />
           </div>
           <div className="gc-foot">
-            <span className="gc-where" title={rangeOf(bp)}>
-              <i className={detected[0] ? `gc-tag--${detected[0].tag}` : undefined} />
-              {draft.scope === 'all' ? 'All breakpoints' : `${bp} ${viewW}px`}
-            </span>
+            <div className="gc-seg gc-scope" role="tablist" aria-label="Breakpoint scope">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={draft.picked !== 'all'}
+                className={draft.picked !== 'all' ? 'on' : ''}
+                onClick={() => setDraft({...draft, picked: 'bp'})}
+                title={`Apply to ${bp} (${rangeOf(bp)}) only`}
+              >
+                <i className={detected[0] ? `gc-tag--${detected[0].tag}` : undefined} />
+                {`${bp} ${viewW}px`}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={draft.picked === 'all'}
+                className={draft.picked === 'all' ? 'on' : ''}
+                onClick={() => setDraft({...draft, picked: 'all'})}
+                title="Apply to all breakpoints"
+              >
+                All
+              </button>
+            </div>
             {draft.noteId && (
               <button className="gc-link" onClick={() => remove(draft.noteId!)}>
                 Delete
@@ -874,7 +918,7 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
                           className="gc-item"
                           onClick={() => editNote(n)}
                           disabled={n.page !== page}
-                          title={`${n.element} · ${n.breakpoint}${n.page !== page ? ` · ${n.page}` : ''}`}
+                          title={`${n.element} · ${targetsOf(n)?.join(' + ') ?? 'All breakpoints'}${n.page !== page ? ` · ${n.page}` : ''}`}
                         >
                           <span className="gc-text">{n.text}</span>
                         </button>
@@ -968,14 +1012,15 @@ html #dt-comment .gc-shield { position: absolute; inset: 0; cursor: ew-resize !i
 #dt-comment .gc-drag { cursor: grab; user-select: none; touch-action: none; }
 #dt-comment .gc-drag:active { cursor: grabbing; }
 #dt-comment .gc-body { padding: 10px 12px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-#dt-comment .gc-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#dt-comment .gc-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 
 /* tab switcher + breakpoint toggles */
-#dt-comment .gc-seg { display: inline-flex; gap: 2px; padding: 2px; background: var(--dt-inset); border: 1px solid var(--dt-line); border-radius: 6px; }
+#dt-comment .gc-seg { display: inline-flex; gap: 2px; padding: 2px; background: var(--dt-inset); border: 1px solid var(--dt-line); border-radius: 6px; flex: none; }
 #dt-comment .gc-seg button { position: relative; background: none; color: var(--dt-text-3); padding: 1px 6px; font-size: 10px; font-weight: 600; border-radius: 4px; }
 #dt-comment .gc-seg button.on { background: var(--dt-chip-on); }
-#dt-comment .gc-seg--icons { padding: 0; gap: 0; background: none; border: 0; }
-#dt-comment .gc-seg--icons button { width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border-radius: 6px; }
+#dt-comment .gc-seg--icons { padding: 0; gap: 0; background: none; border: 0; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+#dt-comment .gc-seg--icons::-webkit-scrollbar { display: none; }
+#dt-comment .gc-seg--icons button { flex: none; width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border-radius: 6px; }
 #dt-comment .gc-seg--icons button.on { background: var(--dt-hover); color: var(--dt-text); }
 #dt-comment .gc-dot { position: absolute; top: 0; right: 0; width: 4px; height: 4px; border-radius: 50%; background: var(--dt-change); }
 
@@ -1010,8 +1055,8 @@ html #dt-comment .gc-shield { position: absolute; inset: 0; cursor: ew-resize !i
 #dt-comment .gc-box textarea { width: 100%; resize: none; background: none; color: var(--dt-text-btn); border: 0; padding: 0; outline: 0; }
 #dt-comment .gc-box textarea::placeholder { color: var(--dt-text-ph); }
 #dt-comment .gc-foot { display: flex; align-items: center; gap: 8px; }
-#dt-comment .gc-where { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 4px; background: var(--dt-chip); color: var(--dt-text-btn); font-size: 10px; font-weight: 600; line-height: 10px; }
-#dt-comment .gc-where i { width: 6px; height: 6px; border-radius: 50%; background: var(--dt-change); }
+#dt-comment .gc-scope button { display: inline-flex; align-items: center; gap: 4px; }
+#dt-comment .gc-scope i { width: 6px; height: 6px; border-radius: 50%; background: var(--dt-change); flex: none; }
 #dt-comment .gc-kbd { margin-left: auto; font-size: 10px; color: var(--dt-text-4); }
 #dt-comment .gc-link { background: none; color: var(--dt-danger); padding: 0; font-size: 10px; }
 #dt-comment .gc-send { width: 18px; height: 18px; padding: 0; border-radius: 50%; background: var(--dt-inverse); color: var(--dt-inverse-text); font-size: 11px; font-weight: 700; line-height: 1; box-shadow: 0 1.6px 6.5px rgb(0 0 0 / .5); }
