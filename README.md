@@ -67,8 +67,12 @@ logged as `design-tweak: breakpoints`; copy it into the config if it needs fixin
 Set these on the deployed site:
 
 - `NEXT_PUBLIC_DESIGN_TOOLS=1` (at build time) so the layout renders the tools.
-- `COMMENTS_GITHUB_TOKEN` and `COMMENTS_GITHUB_REPO` (`owner/name`): each Send is committed to `COMMENTS_GITHUB_BRANCH` (default `comments`).
-- `COMMENTS_PASSCODE` (optional): a review password the tools ask for once.
+- `COMMENTS_GITHUB_TOKEN`: each Send is committed to `COMMENTS_GITHUB_BRANCH` (default `comments`).
+- `COMMENTS_PASSCODE` (required for Send): a review password the tools ask for once.
+- `COMMENTS_GITHUB_REPO` (`owner/name`): only needed off Vercel / Netlify, which report the repo they deployed from.
+
+Without the token and passcode, Send is hidden and Copy prompt / Download md still work.
+`GET /api/design-tools` says what is missing.
 
 Then `npm run comments` pulls the new batches into `.comments/inbox/`. The token how-to is in
 [TEAM.md](TEAM.md).

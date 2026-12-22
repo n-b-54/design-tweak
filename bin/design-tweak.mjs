@@ -94,7 +94,7 @@ export default defineConfig({
       `import {createInboxHandler} from 'design-tweak/server'
 
 // Send from Tweak / Comments: writes .comments/inbox/<stamp>.md (locally), or commits it to the
-// COMMENTS_GITHUB_BRANCH branch when COMMENTS_GITHUB_TOKEN + COMMENTS_GITHUB_REPO are set.
+// COMMENTS_GITHUB_BRANCH branch when COMMENTS_GITHUB_TOKEN + COMMENTS_PASSCODE are set.
 export const {GET, POST} = createInboxHandler()
 `,
       root,
@@ -181,7 +181,7 @@ const AGENT_README = `# Design comments
 
 The Tweak and Comment tools (package \`design-tweak\`) save each Send as one markdown file in
 \`.comments/inbox/\`: locally the dev server writes it; on a staging site it is committed to the
-\`comments\` branch (set COMMENTS_GITHUB_TOKEN, COMMENTS_GITHUB_REPO, optional COMMENTS_PASSCODE).
+\`comments\` branch (set COMMENTS_GITHUB_TOKEN and COMMENTS_PASSCODE on the staging host).
 
 When asked to "do the comments":
 
@@ -273,9 +273,9 @@ function staging() {
   console.log(`   - Click Generate token and copy it.\n`)
   console.log(`2. Paste these environment variables into your staging host (Netlify / Vercel):`)
   console.log(`   NEXT_PUBLIC_DESIGN_TOOLS=1`)
-  console.log(`   COMMENTS_GITHUB_REPO=${repoLabel}`)
   console.log(`   COMMENTS_GITHUB_TOKEN=<paste your token here>`)
-  console.log(`   COMMENTS_PASSCODE=${passcode}\n`)
+  console.log(`   COMMENTS_PASSCODE=${passcode}`)
+  console.log(`   COMMENTS_GITHUB_REPO=${repoLabel}   (optional on Vercel / Netlify: read from the deploy)\n`)
   console.log(`3. Redeploy your staging site.`)
   console.log(`   Never set NEXT_PUBLIC_DESIGN_TOOLS on your production site.`)
   console.log(`   Share the passcode (${passcode}) with reviewers.\n`)

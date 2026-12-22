@@ -34,8 +34,8 @@ No GitHub account is needed. Copy prompt and Download md are there if Send isn't
    | --- | --- |
    | `NEXT_PUBLIC_DESIGN_TOOLS` | `1`, so the bar shows. It is read at build time: redeploy after setting it. |
    | `COMMENTS_GITHUB_TOKEN` | a GitHub token that can write to the project repo (see below) |
-   | `COMMENTS_GITHUB_REPO` | the project repo, as `owner/name` |
-   | `COMMENTS_PASSCODE` | the review password you give reviewers |
+   | `COMMENTS_PASSCODE` | the review password you give reviewers. Required: Send stays hidden without it. |
+   | `COMMENTS_GITHUB_REPO` | the project repo, as `owner/name`. Only needed off Vercel / Netlify. |
    | `COMMENTS_GITHUB_BRANCH` | optional; default `comments` |
 
    Never set `NEXT_PUBLIC_DESIGN_TOOLS` on the production site.
