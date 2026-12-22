@@ -13,6 +13,7 @@ import {useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore}
 
 import {MODES, config, currentMode, hasPrefix, modeMeta, stripPrefix} from '../config'
 import {DeviceIcon} from './icons'
+import {copyText} from './clipboard'
 import {usePresence, useSizeMorph} from './presence'
 import {THEME_CSS} from './theme'
 
@@ -498,8 +499,9 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
   }
 
   const copy = async () => {
-    await navigator.clipboard.writeText(prompt())
-    markSent('✓ Copied and cleared. Paste it into your agent.')
+    // no clipboard on insecure origins: download the same markdown instead
+    if (await copyText(prompt())) markSent('✓ Copied and cleared. Paste it into your agent.')
+    else download()
   }
 
   const download = () => {

@@ -31,6 +31,7 @@ import {
 } from './TweakViewport'
 import {breakpointGuide, config, describeWidth, hasPrefix, stripPrefix} from '../config'
 import {Chevron} from './icons'
+import {copyText} from './clipboard'
 import {Dropdown, type DropdownOption} from './Dropdown'
 import {usePresence, useSizeMorph} from './presence'
 import {THEME_CSS} from './theme'
@@ -1123,8 +1124,10 @@ function TweakOverlay({
   }
 
   const copyPrompt = async () => {
-    await navigator.clipboard.writeText(buildPrompt(changes, tokenDraft, notes))
-    markSent('✓ Copied and cleared. Paste it into your agent.')
+    // no clipboard on insecure origins: download the same markdown instead
+    if (await copyText(buildPrompt(changes, tokenDraft, notes)))
+      markSent('✓ Copied and cleared. Paste it into your agent.')
+    else downloadMd()
   }
 
   const [sending, setSending] = useState(false)
