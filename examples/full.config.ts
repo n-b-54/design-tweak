@@ -21,6 +21,13 @@ export default defineConfig({
     'space': 'Space',
     'container': 'Containers',
   },
+  // Tweak panel: which :root variables each control offers (only lengths are listed).
+  // Set only the groups whose names differ from the defaults; here, Tailwind v4 type sizes.
+  // Groups: space, section (margin/padding/gap), type, typeOther (font-size), container (max-width).
+  tweakTokens: {
+    type: ['--text-'],
+    typeOther: [],
+  },
   // Extra instructions for the coding agent
   agentNotes: {
     elements: `- The CSS is in app/globals.css, under the element's app-* classes.`,

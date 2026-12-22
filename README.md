@@ -51,6 +51,7 @@ export default defineConfig({
   endpoint: '/api/design-tools', // inbox route
   tokensEndpoint: '/api/design-tools/tokens',
   tokenGroups: {space: 'Space'}, // Tokens panel group labels, in order
+  tweakTokens: {type: ['--text-']}, // Tweak panel: variable prefixes per control group (space, section, type, typeOther, container)
   agentNotes: {elements: '...', tokens: '...'}, // project rules added to the agent prompt
 })
 ```

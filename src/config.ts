@@ -34,6 +34,12 @@ export type DesignToolsConfig = {
   tokensEndpoint?: string
   /** Tokens panel group labels, keyed by token-name prefix, in display order */
   tokenGroups?: Record<string, string>
+  /**
+   * CSS variable prefixes the Tweak panel offers for each kind of control. Only :root variables
+   * that start with one of them, and resolve to a length, are listed. Set a group to replace its
+   * default; a name goes to the first group (in this order) that matches.
+   */
+  tweakTokens?: Partial<Record<TweakTokenGroup, string[]>>
   /** extra project instructions added to the agent prompt */
   agentNotes?: {
     /** how to apply element changes (where the CSS lives, conventions) */
@@ -41,6 +47,17 @@ export type DesignToolsConfig = {
     /** how to apply token changes (token files, build step) */
     tokens?: string
   }
+}
+
+/** space / section: margin, padding, gap. type / typeOther: font-size. container: max-width. */
+export type TweakTokenGroup = 'space' | 'section' | 'type' | 'typeOther' | 'container'
+
+export const DEFAULT_TWEAK_TOKENS: Record<TweakTokenGroup, string[]> = {
+  space: ['--space-'],
+  section: ['--section-space-'],
+  type: ['--font-size-main-'],
+  typeOther: ['--font-size-'],
+  container: ['--container-'],
 }
 
 export type Mode = Breakpoint & {
@@ -57,9 +74,10 @@ export const DEFAULT_BREAKPOINTS: Breakpoint[] = [
   {key: 'Desktop', label: 'Desktop', short: 'D', max: null, snap: 1440, base: true},
 ]
 
-type Resolved = Required<Omit<DesignToolsConfig, 'agentNotes' | 'tokenGroups'>> & {
+type Resolved = Required<Omit<DesignToolsConfig, 'agentNotes' | 'tokenGroups' | 'tweakTokens'>> & {
   agentNotes: NonNullable<DesignToolsConfig['agentNotes']>
   tokenGroups: Record<string, string> | null
+  tweakTokens: Record<TweakTokenGroup, string[]>
 }
 
 let current: Resolved = resolve({})
@@ -76,6 +94,7 @@ function resolve(c: DesignToolsConfig): Resolved {
     endpoint: c.endpoint ?? '/api/design-tools',
     tokensEndpoint: c.tokensEndpoint ?? '/api/design-tools/tokens',
     tokenGroups: c.tokenGroups ?? null,
+    tweakTokens: {...DEFAULT_TWEAK_TOKENS, ...c.tweakTokens},
     agentNotes: c.agentNotes ?? {},
   }
 }

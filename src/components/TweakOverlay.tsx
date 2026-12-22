@@ -29,7 +29,14 @@ import {
   useDraggablePanel,
   useViewportState,
 } from './TweakViewport'
-import {breakpointGuide, config, describeWidth, hasPrefix, stripPrefix} from '../config'
+import {
+  breakpointGuide,
+  config,
+  describeWidth,
+  hasPrefix,
+  stripPrefix,
+  type TweakTokenGroup,
+} from '../config'
 import {Chevron} from './icons'
 import {copyText} from './clipboard'
 import {Dropdown, type DropdownOption} from './Dropdown'
@@ -149,33 +156,19 @@ function applyChanges(doc: Document, changes: Change[], page: string) {
 
 /* ---------- token discovery ---------- */
 
-const TOKEN_GROUPS: {
-  key: string
-  label: string
-  match: (n: string) => boolean
-}[] = [
-  {key: 'space', label: 'Space', match: (n) => /^--space-/.test(n)},
-  {
-    key: 'section',
-    label: 'Section space',
-    match: (n) => /^--section-space-/.test(n),
-  },
-  {
-    key: 'font-main',
-    label: 'Type: main',
-    match: (n) => /^--font-size-main-/.test(n),
-  },
-  {
-    key: 'font-other',
-    label: 'Type: other',
-    match: (n) => /^--font-size-/.test(n) && !/^--font-size-main-/.test(n),
-  },
-  {
-    key: 'container',
-    label: 'Containers',
-    match: (n) => /^--container-/.test(n),
-  },
-]
+const TOKEN_GROUP_LABELS: Record<TweakTokenGroup, string> = {
+  space: 'Space',
+  section: 'Section space',
+  type: 'Type: main',
+  typeOther: 'Type: other',
+  container: 'Containers',
+}
+
+/** first group (in label order) with a prefix the name starts with; prefixes from config */
+const groupOf = (name: string) =>
+  (Object.keys(TOKEN_GROUP_LABELS) as TweakTokenGroup[]).find((g) =>
+    config().tweakTokens[g].some((p) => name.startsWith(p)),
+  )
 
 const isLayout = (cs: CSSStyleDeclaration) => /flex|grid/.test(cs.display)
 const isFlex = (cs: CSSStyleDeclaration) => /flex/.test(cs.display)
@@ -228,7 +221,7 @@ const CONTROLS: Control[] = [
     prop: 'font-size',
     label: 'Size',
     kind: 'token',
-    groups: ['font-main', 'font-other'],
+    groups: ['type', 'typeOther'],
   },
   {
     prop: 'line-height',
@@ -324,13 +317,18 @@ function resolveTokens(doc: Document): Record<string, TokenGroup> {
     'position:absolute;visibility:hidden;pointer-events:none;max-width:none;min-width:0;left:-9999px;top:0'
   doc.body.appendChild(probe)
   const out: Record<string, TokenGroup> = {}
-  for (const g of TOKEN_GROUPS) out[g.key] = {label: g.label, tokens: []}
+  for (const [key, label] of Object.entries(TOKEN_GROUP_LABELS)) out[key] = {label, tokens: []}
+  const win = doc.defaultView ?? window
+  const rootCs = win.getComputedStyle(doc.documentElement)
   for (const name of names) {
-    const group = TOKEN_GROUPS.find((g) => g.match(name))
+    const group = groupOf(name)
     if (!group) continue
+    // only lengths: a colour or shadow with a matching prefix would otherwise measure as 0px
+    const value = rootCs.getPropertyValue(name).trim()
+    if (!value || !win.CSS.supports('width', value)) continue
     probe.style.width = `var(${name})`
     const px = parseFloat(csOf(probe).width)
-    if (Number.isFinite(px)) out[group.key].tokens.push({name, px})
+    if (Number.isFinite(px)) out[group].tokens.push({name, px})
   }
   probe.remove()
   for (const g of Object.values(out))
