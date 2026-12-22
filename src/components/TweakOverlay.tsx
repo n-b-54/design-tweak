@@ -1131,6 +1131,22 @@ function TweakOverlay({
   }
 
   const [sending, setSending] = useState(false)
+  const [canSend, setCanSend] = useState(true)
+  useEffect(() => {
+    if (!open) return
+    let live = true
+    fetch(config().endpoint)
+      .then((r) => (r.ok ? r.json() : {mode: 'off'}))
+      .then((j) => {
+        if (live) setCanSend(j.mode !== 'off')
+      })
+      .catch(() => {
+        if (live) setCanSend(false)
+      })
+    return () => {
+      live = false
+    }
+  }, [open])
   const send = async (retry = false): Promise<void> => {
     setSending(true)
     try {
@@ -1188,15 +1204,21 @@ function TweakOverlay({
   /** Same controls at the bottom of both panels: one way changes leave the browser. */
   const outbox = (
     <div className="vp-actions">
-      <button disabled={!total} onClick={copyPrompt}>
+      <button
+        className={canSend ? undefined : 'gt-primary'}
+        disabled={!total}
+        onClick={copyPrompt}
+      >
         Copy prompt
       </button>
       <button className="vp-clear" disabled={!total} onClick={clearAll}>
         Clear all
       </button>
-      <button className="gt-primary" disabled={!total || sending} onClick={() => send()}>
-        {sending ? 'Sending…' : 'Send'}
-      </button>
+      {canSend && (
+        <button className="gt-primary" disabled={!total || sending} onClick={() => send()}>
+          {sending ? 'Sending…' : 'Send'}
+        </button>
+      )}
       <button
         className="vp-close"
         onClick={() => (onClose(), setSelected(null))}
@@ -1228,15 +1250,21 @@ function TweakOverlay({
   const panelFoot = (
     <>
       <div className="gt-actions">
-        <button disabled={!total} onClick={copyPrompt}>
+        <button
+          className={canSend ? undefined : 'gt-primary'}
+          disabled={!total}
+          onClick={copyPrompt}
+        >
           Copy prompt
         </button>
         <button disabled={!total} onClick={downloadMd}>
           Download md
         </button>
-        <button className="gt-primary" disabled={!total || sending} onClick={() => send()}>
-          {sending ? 'Sending…' : 'Send'}
-        </button>
+        {canSend && (
+          <button className="gt-primary" disabled={!total || sending} onClick={() => send()}>
+            {sending ? 'Sending…' : 'Send'}
+          </button>
+        )}
       </div>
       {status && (
         <p className={status.startsWith('✓') ? 'gt-status' : 'gt-status gt-status--error'}>

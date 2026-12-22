@@ -68,7 +68,7 @@ export function createInboxHandler(options: InboxOptions = {}) {
     const cfg = config()
     if (cfg.mode === 'off')
       return Response.json(
-        {error: 'Sending is not set up on this site. Use Copy prompt.'},
+        {error: 'Sending is not set up on this site'},
         {status: 403},
       )
     if (!passOk(request.headers.get('x-comments-passcode'), cfg.passcode))

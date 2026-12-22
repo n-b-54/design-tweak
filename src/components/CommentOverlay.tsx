@@ -277,11 +277,33 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
   )
   // device preview: null = the real window, otherwise the page runs in an iframe this wide
   const [frameW, setFrameW] = useState<number | null>(null)
+  const [resizing, setResizing] = useState(false)
   const [frameLoads, setFrameLoads] = useState(0)
   const frameRef = useRef<HTMLIFrameElement>(null)
   const viewW = frameW ?? width
   const bp = breakpointOf(viewW)
   const frameScale = frameW ? Math.min(1, (width - 32) / frameW) : 1
+
+  // the frame is centred, so each edge moves half the width change
+  const startResize = (e: React.PointerEvent<HTMLElement>) => {
+    if (frameW == null) return
+    const startX = e.clientX
+    const startW = frameW
+    const scale = frameScale
+    setResizing(true)
+    const move = (ev: PointerEvent) =>
+      setFrameW(
+        Math.round(Math.max(320, Math.min(2560, startW + ((ev.clientX - startX) * 2) / scale))),
+      )
+    const up = () => {
+      setResizing(false)
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    e.preventDefault()
+  }
 
   /** The document being commented on: the preview frame's, or this page's. */
   const activeDoc = useCallback(
@@ -513,6 +535,22 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
   }
 
   const [sending, setSending] = useState(false)
+  const [canSend, setCanSend] = useState(true)
+  useEffect(() => {
+    if (!open) return
+    let live = true
+    fetch(config().endpoint)
+      .then((r) => (r.ok ? r.json() : {mode: 'off'}))
+      .then((j) => {
+        if (live) setCanSend(j.mode !== 'off')
+      })
+      .catch(() => {
+        if (live) setCanSend(false)
+      })
+    return () => {
+      live = false
+    }
+  }, [open])
   const send = async (retry = false): Promise<void> => {
     setSending(true)
     try {
@@ -616,6 +654,10 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
                 transform: `scale(${frameScale})`,
               }}
             />
+            {resizing && <div className="gc-shield" />}
+            <div className="gc-handle" onPointerDown={startResize} title="Drag to resize">
+              <span>{frameScale < 1 ? `${Math.round(frameScale * 100)}%` : ''}</span>
+            </div>
           </div>
         </div>
       )}
@@ -848,19 +890,25 @@ function Comments({open, onOpenChange, onCount}: CommentOverlayProps) {
                 </>
               )}
               <div className="gc-actions">
-                <button disabled={!notes.length} onClick={copy}>
+                <button
+                  className={canSend ? undefined : 'gc-primary'}
+                  disabled={!notes.length}
+                  onClick={copy}
+                >
                   Copy prompt
                 </button>
                 <button disabled={!notes.length} onClick={download}>
                   Download md
                 </button>
-                <button
-                  className="gc-primary"
-                  disabled={!notes.length || sending}
-                  onClick={() => send()}
-                >
-                  {sending ? 'Sending…' : 'Send'}
-                </button>
+                {canSend && (
+                  <button
+                    className="gc-primary"
+                    disabled={!notes.length || sending}
+                    onClick={() => send()}
+                  >
+                    {sending ? 'Sending…' : 'Send'}
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -901,8 +949,12 @@ html.gc-picking #dt-comment#dt-comment .gc-drag { cursor: grab !important; }
 #dt-comment .gc-pin { position: fixed; z-index: 2147483000; width: 22px; height: 22px; padding: 0; border-radius: 50%; background: var(--dt-change); border: 2px solid #fff; color: var(--dt-inverse-text); font-size: 11px; font-weight: 600; box-shadow: 0 2px 8px #0006; }
 #dt-comment .gc-pin--other { background: var(--dt-text-4); color: #fff; opacity: .7; }
 #dt-comment .gc-stage { position: fixed; inset: 0; z-index: 2147482990; background: #0d0d0df2; }
-#dt-comment .gc-frame { position: absolute; overflow: hidden; background: #fff; box-shadow: 0 0 0 1px var(--dt-line), 0 20px 60px #000a; }
+#dt-comment .gc-frame { position: absolute; background: #fff; box-shadow: 0 0 0 1px var(--dt-line), 0 20px 60px #000a; }
 #dt-comment .gc-frame iframe { border: 0; display: block; transform-origin: 0 0; }
+html #dt-comment .gc-handle { position: absolute; top: 0; bottom: 0; right: -16px; width: 12px; border-radius: 6px; background: var(--dt-line); cursor: ew-resize !important; display: flex; align-items: center; justify-content: center; }
+html #dt-comment .gc-handle span { writing-mode: vertical-rl; font-size: 9px; color: var(--dt-text-3); }
+#dt-comment .gc-handle:hover { background: var(--dt-change); }
+html #dt-comment .gc-shield { position: absolute; inset: 0; cursor: ew-resize !important; }
 
 /* panel: 320 wide, header 33, body 10/12/12 with 16 between groups */
 #dt-comment .gc-panel { position: fixed; right: 16px; bottom: 56px; width: 320px; max-height: calc(100vh - 72px); overflow: auto; z-index: 2147483001; background: var(--dt-panel); color: var(--dt-text); border: 1px solid var(--dt-border); border-radius: 10px; box-shadow: var(--dt-shadow); }
