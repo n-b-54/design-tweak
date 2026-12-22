@@ -19,7 +19,7 @@ No GitHub account is needed. Copy prompt and Download md are there if Send isn't
 1. Install and wire it in (run in the Next.js app folder):
 
    ```bash
-   npm i -D n-b-54/design-tweak
+   npm i -D design-tweak
    npx design-tweak init
    ```
 

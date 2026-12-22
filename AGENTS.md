@@ -19,5 +19,5 @@ Package + CLI that adds the Tweak, Tokens and Comment overlays to a Next.js App 
 - Config must stay plain serialisable data (it is passed from a server layout to a client component).
 - Check with `npm run type-check && npm run build`, then `npm pack` and try `init` + `next build` in a scratch Next app.
 - Server code: mark disk paths built from variables with `/*turbopackIgnore: true*/`, or Next traces the whole app into the server bundle.
-- Public GitHub repo `n-b-54/design-tweak`. People install from `main` (`npm i -D n-b-54/design-tweak`), so only merge working code there. `prepare` builds `dist` on install. Never commit secrets or client details.
+- Public GitHub repo `n-b-54/design-tweak`, published to npm as `design-tweak` (`npm i -D design-tweak`). Only merge working code to `main`. Never commit secrets or client details.
 - `demo/` (gitignored) is a test app linked with `file:..`. Keep this folder out of Dropbox sync: it drops the native `.node` binaries from `node_modules`.

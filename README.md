@@ -1,7 +1,7 @@
 # design-tweak
 
 ```bash
-npm i -D n-b-54/design-tweak
+npm i -D design-tweak
 npx design-tweak init
 ```
 
@@ -25,6 +25,7 @@ Instructions for reviewers and developers, including staging setup: [TEAM.md](TE
 
 Needs Next.js 15 or later (App Router) and React 19. If the app is in a subfolder, pass it:
 `npx design-tweak init frontend`. To update later, run the `npm i` line again.
+(The unreleased code on GitHub can be installed with `npm i -D n-b-54/design-tweak`.)
 
 `init` does the following, and skips any file that already exists:
 
